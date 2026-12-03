@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type ChangeEvent } from "react";
+import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import { Icon } from "@iconify/react";
 import { Button } from "@/components/ui/button";
 import { Input, Textarea } from "@/components/ui/input";
@@ -56,9 +56,21 @@ export default function ApiTesterTool({ tool }: { tool: Tool }) {
   const [runResults, setRunResults] = useState<{ name: string; status: number | null; time: number }[] | null>(null);
   const [running, setRunning] = useState(false);
 
-  const [history, setHistory] = useState<{ url: string; method: string; status: number | null; time: number; date: string }[]>(() => {
-    try { return JSON.parse(localStorage.getItem("api-history") || "[]"); } catch { return []; }
-  });
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [history, setHistory] = useState<{ url: string; method: string; status: number | null; time: number; date: string }[]>([]);
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem("api-history");
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          queueMicrotask(() => setHistory(parsed));
+        }
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
   const [showHistory, setShowHistory] = useState(false);
   const [curlText, setCurlText] = useState("");
   const [showCurlImport, setShowCurlImport] = useState(false);
@@ -95,10 +107,10 @@ export default function ApiTesterTool({ tool }: { tool: Tool }) {
       let interpolatedHeaders = headers;
       let interpolatedBody = body;
       for (const v of variables.filter(v => v.key.trim())) {
-        const regex = new RegExp(`\\{\\{${v.key}\\}\\}`, "g");
-        interpolatedUrl = interpolatedUrl.replace(regex, v.value);
-        interpolatedBody = interpolatedBody.replace(regex, v.value);
-        interpolatedHeaders = headers.map(h => ({ ...h, value: h.value.replace(regex, v.value) }));
+        const token = `{{${v.key}}}`;
+        interpolatedUrl = interpolatedUrl.replaceAll(token, v.value);
+        interpolatedBody = interpolatedBody.replaceAll(token, v.value);
+        interpolatedHeaders = interpolatedHeaders.map(h => ({ ...h, value: h.value.replaceAll(token, v.value) }));
       }
       const req = { ...currentRequest(), url: interpolatedUrl, headers: interpolatedHeaders, body: interpolatedBody };
       const { init, url: finalUrl } = prepareRequest(req);
@@ -194,8 +206,13 @@ export default function ApiTesterTool({ tool }: { tool: Tool }) {
   const onFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    importCollection(await file.text());
-    e.target.value = "";
+    try {
+      importCollection(await file.text());
+    } catch {
+      setImportError("Failed to read collection file.");
+    } finally {
+      e.target.value = "";
+    }
   };
 
   const loadIntoBuilder = (f: FlatRequest) => {
@@ -549,13 +566,17 @@ export default function ApiTesterTool({ tool }: { tool: Tool }) {
           <Panel title="Postman collection" description="Import a Postman collection (v2.0 / v2.1) to load and run its requests.">
             <div className="space-y-3">
               <div className="flex flex-wrap gap-2">
-                <label className="cursor-pointer">
-                  <input type="file" accept=".json,application/json" className="hidden" onChange={(e) => void onFileChange(e)} />
-                  <span className="inline-flex h-9 items-center gap-2 rounded-lg border border-border px-3 text-sm font-medium transition-colors hover:bg-accent">
-                    <Icon icon="lucide:folder-open" className="size-4" />
-                    Import file
-                  </span>
-                </label>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept=".json,application/json"
+                  className="hidden"
+                  onChange={(e) => void onFileChange(e)}
+                />
+                <Button type="button" variant="outline" onClick={() => fileInputRef.current?.click()}>
+                  <Icon icon="lucide:folder-open" className="mr-2 size-4" />
+                  Import file
+                </Button>
                 <Button variant="outline" onClick={exportCollection}>
                   <Icon icon="lucide:download" className="mr-2 size-4" />
                   Export collection

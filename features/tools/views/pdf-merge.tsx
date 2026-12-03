@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Icon } from "@iconify/react";
 import { PDFDocument } from "pdf-lib";
 import { Button } from "@/components/ui/button";
@@ -18,23 +18,35 @@ interface PdfItem {
 }
 
 export default function PdfMergeTool({ tool }: { tool: Tool }) {
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const [items, setItems] = useState<PdfItem[]>([]);
   const [loadingFiles, setLoadingFiles] = useState(false);
   const [merging, setMerging] = useState(false);
+  const [dragActive, setDragActive] = useState(false);
   const [error, setError] = useState("");
   const [downloadUrl, setDownloadUrl] = useState<string | null>(null);
   const [mergedStats, setMergedStats] = useState<{ pages: number; size: number } | null>(null);
 
-  const onFilesSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files;
-    if (!files || files.length === 0) return;
+  useEffect(() => {
+    return () => {
+      if (downloadUrl) URL.revokeObjectURL(downloadUrl);
+    };
+  }, [downloadUrl]);
+
+  const processFiles = async (files: FileList | File[]) => {
+    const fileList = Array.from(files);
+    if (fileList.length === 0) return;
     setError("");
     setLoadingFiles(true);
 
     try {
       const newItems: PdfItem[] = [];
-      for (const file of Array.from(files)) {
-        if (!file.name.toLowerCase().endsWith(".pdf")) continue;
+      const skipped: string[] = [];
+      for (const file of fileList) {
+        if (!file.name.toLowerCase().endsWith(".pdf") && file.type !== "application/pdf") {
+          skipped.push(file.name);
+          continue;
+        }
         try {
           const buffer = await file.arrayBuffer();
           const doc = await PDFDocument.load(buffer, { ignoreEncryption: true });
@@ -45,15 +57,35 @@ export default function PdfMergeTool({ tool }: { tool: Tool }) {
             size: file.size,
             pages: doc.getPageCount(),
           });
-        } catch (err) {
-          setError(`Could not read "${file.name}". It may be encrypted or corrupted.`);
+        } catch {
+          skipped.push(file.name);
         }
       }
-      setItems((prev) => [...prev, ...newItems]);
-      setDownloadUrl(null);
+      if (skipped.length > 0) {
+        setError(`Could not read ${skipped.join(", ")}. Only valid, unencrypted PDFs are supported.`);
+      }
+      if (newItems.length > 0) {
+        setItems((prev) => [...prev, ...newItems]);
+        setDownloadUrl(null);
+        setMergedStats(null);
+      }
     } finally {
       setLoadingFiles(false);
-      e.target.value = "";
+    }
+  };
+
+  const onFilesSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (e.target.files) {
+      await processFiles(e.target.files);
+    }
+    e.target.value = "";
+  };
+
+  const onDrop = async (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setDragActive(false);
+    if (e.dataTransfer.files) {
+      await processFiles(e.dataTransfer.files);
     }
   };
 
@@ -134,27 +166,45 @@ export default function PdfMergeTool({ tool }: { tool: Tool }) {
       <Panel title="Merge PDF" description="Combine multiple PDF documents into a single document in any order.">
         <div className="space-y-6">
           {/* Upload Area */}
-          <div className="flex flex-col items-center justify-center rounded-xl border-2 border-dashed border-border bg-muted/20 p-8 text-center transition hover:border-primary/50">
+          <div
+            onDragOver={(e) => {
+              e.preventDefault();
+              setDragActive(true);
+            }}
+            onDragLeave={() => setDragActive(false)}
+            onDrop={onDrop}
+            className={`flex flex-col items-center justify-center rounded-xl border-2 border-dashed p-8 text-center transition ${
+              dragActive
+                ? "border-primary bg-primary/5"
+                : "border-border bg-muted/20 hover:border-primary/50"
+            }`}
+          >
             <div className="flex size-12 items-center justify-center rounded-full bg-primary/10 text-primary mb-3">
               <Icon icon="lucide:files" className="size-6" />
             </div>
-            <h3 className="text-sm font-semibold">Select PDF files to merge</h3>
+            <h3 className="text-sm font-semibold">Select or drop PDF files to merge</h3>
             <p className="mt-1 text-xs text-muted-foreground">
               Files are merged 100% locally in your browser. Nothing is uploaded to any server.
             </p>
-            <label className="mt-4 cursor-pointer inline-flex">
-              <Button size="sm" type="button" className="pointer-events-none">
+            <div className="mt-4">
+              <Button
+                size="sm"
+                type="button"
+                disabled={loadingFiles}
+                onClick={() => fileInputRef.current?.click()}
+              >
                 <Icon icon="lucide:upload" className="mr-1.5 size-4" />
-                <span>Choose PDF Files</span>
+                <span>{loadingFiles ? "Reading PDFs..." : "Choose PDF Files"}</span>
               </Button>
               <input
+                ref={fileInputRef}
                 type="file"
                 multiple
                 accept=".pdf,application/pdf"
                 onChange={onFilesSelected}
                 className="hidden"
               />
-            </label>
+            </div>
           </div>
 
           {error && (
@@ -173,7 +223,7 @@ export default function PdfMergeTool({ tool }: { tool: Tool }) {
                   <span>•</span>
                   <span>{totalInputPages} total pages</span>
                 </div>
-                <Button variant="ghost" size="sm" onClick={clearAll} className="h-7 text-xs text-red-500">
+                <Button type="button" variant="ghost" size="sm" onClick={clearAll} className="h-7 text-xs text-red-500">
                   Clear All
                 </Button>
               </div>
@@ -195,6 +245,7 @@ export default function PdfMergeTool({ tool }: { tool: Tool }) {
 
                     <div className="flex items-center gap-1 shrink-0">
                       <Button
+                        type="button"
                         variant="ghost"
                         size="icon"
                         className="size-7"
@@ -205,6 +256,7 @@ export default function PdfMergeTool({ tool }: { tool: Tool }) {
                         <Icon icon="lucide:arrow-up" className="size-3.5" />
                       </Button>
                       <Button
+                        type="button"
                         variant="ghost"
                         size="icon"
                         className="size-7"
@@ -215,6 +267,7 @@ export default function PdfMergeTool({ tool }: { tool: Tool }) {
                         <Icon icon="lucide:arrow-down" className="size-3.5" />
                       </Button>
                       <Button
+                        type="button"
                         variant="ghost"
                         size="icon"
                         className="size-7 text-red-500 hover:text-red-600"
@@ -231,6 +284,7 @@ export default function PdfMergeTool({ tool }: { tool: Tool }) {
               {/* Action */}
               <div className="flex flex-wrap items-center justify-between gap-4 pt-2">
                 <Button
+                  type="button"
                   onClick={mergePdfs}
                   disabled={merging || items.length < 2}
                   className="gap-2"
@@ -249,7 +303,7 @@ export default function PdfMergeTool({ tool }: { tool: Tool }) {
                       download="merged.pdf"
                       className="inline-flex"
                     >
-                      <Button size="sm" variant="default" className="gap-1.5">
+                      <Button type="button" size="sm" variant="default" className="gap-1.5">
                         <Icon icon="lucide:download" className="size-4" />
                         <span>Download Merged PDF</span>
                       </Button>

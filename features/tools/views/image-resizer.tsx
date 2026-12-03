@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useRef, useEffect, useCallback } from "react";
+import { useState, useRef, useEffect } from "react";
 import { Icon } from "@iconify/react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -12,6 +12,9 @@ import { loadImageFromFile, canvasToBlob, downloadImageBlob } from "@/lib/image-
 import type { Tool } from "@/types";
 
 export default function ImageResizerTool({ tool }: { tool: Tool }) {
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const loadedUrlRef = useRef<string | null>(null);
+  const renderSeqRef = useRef(0);
   const [file, setFile] = useState<File | null>(null);
   const [loadedImg, setLoadedImg] = useState<HTMLImageElement | null>(null);
   const [origWidth, setOrigWidth] = useState(0);
@@ -34,18 +37,39 @@ export default function ImageResizerTool({ tool }: { tool: Tool }) {
   const [quality, setQuality] = useState(90);
 
   // Output
+  const [dragActive, setDragActive] = useState(false);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [outputBlob, setOutputBlob] = useState<Blob | null>(null);
   const [error, setError] = useState("");
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
-  const onFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const f = e.target.files?.[0];
-    if (!f) return;
+  useEffect(() => {
+    return () => {
+      if (loadedUrlRef.current) URL.revokeObjectURL(loadedUrlRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (previewUrl) URL.revokeObjectURL(previewUrl);
+    };
+  }, [previewUrl]);
+
+  const loadImage = async (f: File) => {
+    if (!f.type.startsWith("image/")) {
+      setError("Please select a valid image file.");
+      return;
+    }
     setError("");
 
     try {
       const loaded = await loadImageFromFile(f);
+      if (loaded.width <= 0 || loaded.height <= 0) {
+        URL.revokeObjectURL(loaded.dataUrl);
+        setError("Image has invalid dimensions.");
+        return;
+      }
+      if (loadedUrlRef.current) URL.revokeObjectURL(loadedUrlRef.current);
+      loadedUrlRef.current = loaded.dataUrl;
       setFile(f);
       setLoadedImg(loaded.img);
       setOrigWidth(loaded.width);
@@ -58,9 +82,20 @@ export default function ImageResizerTool({ tool }: { tool: Tool }) {
       setFlipV(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load image.");
-    } finally {
-      e.target.value = "";
     }
+  };
+
+  const onFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const f = e.target.files?.[0];
+    if (f) await loadImage(f);
+    e.target.value = "";
+  };
+
+  const onDrop = async (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setDragActive(false);
+    const f = e.dataTransfer.files?.[0];
+    if (f) await loadImage(f);
   };
 
   const handleWidthChange = (val: number) => {
@@ -87,47 +122,53 @@ export default function ImageResizerTool({ tool }: { tool: Tool }) {
     setHeight(newH);
   };
 
-  const renderCanvas = useCallback(async () => {
-    if (!loadedImg || width <= 0 || height <= 0) return;
-
-    const canvas = document.createElement("canvas");
-    const isRotated90or270 = rotation === 90 || rotation === 270;
-    canvas.width = isRotated90or270 ? height : width;
-    canvas.height = isRotated90or270 ? width : height;
-
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-
-    ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = "high";
-
-    ctx.save();
-    ctx.translate(canvas.width / 2, canvas.height / 2);
-    ctx.rotate((rotation * Math.PI) / 180);
-    ctx.scale(flipH ? -1 : 1, flipV ? -1 : 1);
-
-    ctx.drawImage(loadedImg, -width / 2, -height / 2, width, height);
-    ctx.restore();
-
-    try {
-      const q = exportMime === "image/png" ? undefined : quality / 100;
-      const blob = await canvasToBlob(canvas, exportMime, q);
-      setOutputBlob(blob);
-      const url = URL.createObjectURL(blob);
-      setPreviewUrl((prev) => {
-        if (prev) URL.revokeObjectURL(prev);
-        return url;
-      });
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Canvas export failed.");
-    }
-  }, [loadedImg, width, height, rotation, flipH, flipV, exportMime, quality]);
-
   useEffect(() => {
-    if (loadedImg) {
-      renderCanvas();
-    }
-  }, [renderCanvas, loadedImg]);
+    if (!loadedImg || width <= 0 || height <= 0) return;
+    let active = true;
+    const seq = ++renderSeqRef.current;
+
+    (async () => {
+      const canvas = document.createElement("canvas");
+      const isRotated90or270 = rotation === 90 || rotation === 270;
+      canvas.width = isRotated90or270 ? height : width;
+      canvas.height = isRotated90or270 ? width : height;
+
+      const ctx = canvas.getContext("2d");
+      if (!ctx) {
+        if (active && seq === renderSeqRef.current) {
+          setError("Canvas is not supported in this browser.");
+        }
+        return;
+      }
+
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = "high";
+
+      ctx.save();
+      ctx.translate(canvas.width / 2, canvas.height / 2);
+      ctx.rotate((rotation * Math.PI) / 180);
+      ctx.scale(flipH ? -1 : 1, flipV ? -1 : 1);
+
+      ctx.drawImage(loadedImg, -width / 2, -height / 2, width, height);
+      ctx.restore();
+
+      try {
+        const q = exportMime === "image/png" ? undefined : quality / 100;
+        const blob = await canvasToBlob(canvas, exportMime, q);
+        if (!active || seq !== renderSeqRef.current) return;
+        setOutputBlob(blob);
+        const url = URL.createObjectURL(blob);
+        setPreviewUrl(url);
+      } catch (err) {
+        if (!active || seq !== renderSeqRef.current) return;
+        setError(err instanceof Error ? err.message : "Canvas export failed.");
+      }
+    })();
+
+    return () => {
+      active = false;
+    };
+  }, [loadedImg, width, height, rotation, flipH, flipV, exportMime, quality]);
 
   const downloadResult = () => {
     if (!outputBlob || !file) return;
@@ -141,27 +182,44 @@ export default function ImageResizerTool({ tool }: { tool: Tool }) {
       <Panel title="Image Resizer & Crop" description="Resize images by dimensions or percentage, and rotate or flip format.">
         <div className="space-y-6">
           {!file ? (
-            <div className="flex flex-col items-center justify-center rounded-xl border-2 border-dashed border-border bg-muted/20 p-8 text-center transition hover:border-primary/50">
+            <div
+              onDragOver={(e) => {
+                e.preventDefault();
+                setDragActive(true);
+              }}
+              onDragLeave={() => setDragActive(false)}
+              onDrop={onDrop}
+              className={`flex flex-col items-center justify-center rounded-xl border-2 border-dashed p-8 text-center transition ${
+                dragActive
+                  ? "border-primary bg-primary/5"
+                  : "border-border bg-muted/20 hover:border-primary/50"
+              }`}
+            >
               <div className="flex size-12 items-center justify-center rounded-full bg-primary/10 text-primary mb-3">
                 <Icon icon="lucide:scaling" className="size-6" />
               </div>
-              <h3 className="text-sm font-semibold">Select an image to resize</h3>
+              <h3 className="text-sm font-semibold">Select or drop an image to resize</h3>
               <p className="mt-1 text-xs text-muted-foreground">
                 Supports PNG, JPG, WebP, GIF, and SVG.
               </p>
-              <label className="mt-4 cursor-pointer inline-flex">
-                <Button size="sm" type="button" className="pointer-events-none">
+              <div className="mt-4">
+                <Button
+                  size="sm"
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                >
                   <Icon icon="lucide:upload" className="mr-1.5 size-4" />
                   <span>Choose Image</span>
                 </Button>
-                <input
-                  type="file"
-                  accept="image/*"
-                  onChange={onFileSelected}
-                  className="hidden"
-                />
-              </label>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/*"
+                onChange={onFileSelected}
+                className="hidden"
+              />
             </div>
+          </div>
           ) : (
             <div className="space-y-6">
               {/* File details bar */}
@@ -173,13 +231,19 @@ export default function ImageResizerTool({ tool }: { tool: Tool }) {
                   </p>
                 </div>
                 <Button
+                  type="button"
                   variant="outline"
                   size="sm"
                   onClick={() => {
+                    if (loadedUrlRef.current) {
+                      URL.revokeObjectURL(loadedUrlRef.current);
+                      loadedUrlRef.current = null;
+                    }
                     setFile(null);
                     setLoadedImg(null);
                     setPreviewUrl(null);
                     setOutputBlob(null);
+                    setError("");
                   }}
                   className="text-xs"
                 >
@@ -194,6 +258,7 @@ export default function ImageResizerTool({ tool }: { tool: Tool }) {
                   {/* Mode switcher */}
                   <div className="flex items-center gap-2 border-b border-border pb-3">
                     <Button
+                      type="button"
                       size="sm"
                       variant={resizeMode === "pixels" ? "default" : "outline"}
                       onClick={() => setResizeMode("pixels")}
@@ -202,6 +267,7 @@ export default function ImageResizerTool({ tool }: { tool: Tool }) {
                       By Pixels
                     </Button>
                     <Button
+                      type="button"
                       size="sm"
                       variant={resizeMode === "percentage" ? "default" : "outline"}
                       onClick={() => setResizeMode("percentage")}
@@ -253,6 +319,7 @@ export default function ImageResizerTool({ tool }: { tool: Tool }) {
                         {[25, 50, 75, 125, 150, 200].map((pct) => (
                           <Button
                             key={pct}
+                            type="button"
                             variant={percentage === pct ? "default" : "outline"}
                             size="sm"
                             onClick={() => handlePercentageChange(pct)}
@@ -273,6 +340,7 @@ export default function ImageResizerTool({ tool }: { tool: Tool }) {
                     <label className="text-xs font-semibold text-foreground">Rotate & Flip</label>
                     <div className="flex flex-wrap gap-2">
                       <Button
+                        type="button"
                         size="sm"
                         variant="outline"
                         onClick={() => setRotation((r) => (r + 90) % 360)}
@@ -282,6 +350,7 @@ export default function ImageResizerTool({ tool }: { tool: Tool }) {
                         <span>Rotate 90°</span>
                       </Button>
                       <Button
+                        type="button"
                         size="sm"
                         variant={flipH ? "default" : "outline"}
                         onClick={() => setFlipH(!flipH)}
@@ -291,6 +360,7 @@ export default function ImageResizerTool({ tool }: { tool: Tool }) {
                         <span>Flip H</span>
                       </Button>
                       <Button
+                        type="button"
                         size="sm"
                         variant={flipV ? "default" : "outline"}
                         onClick={() => setFlipV(!flipV)}
@@ -367,6 +437,7 @@ export default function ImageResizerTool({ tool }: { tool: Tool }) {
 
                   <div className="mt-4 w-full">
                     <Button
+                      type="button"
                       onClick={downloadResult}
                       disabled={!outputBlob}
                       className="w-full gap-2"
@@ -377,6 +448,12 @@ export default function ImageResizerTool({ tool }: { tool: Tool }) {
                   </div>
                 </div>
               </div>
+            </div>
+          )}
+          {error && (
+            <div className="flex items-center gap-2 rounded-lg border border-red-500/20 bg-red-500/10 p-3 text-xs text-red-500">
+              <Icon icon="lucide:alert-circle" className="size-4 shrink-0" />
+              <span>{error}</span>
             </div>
           )}
         </div>

@@ -6,8 +6,7 @@
 
 import { useMemo } from "react";
 import Prism from "prismjs";
-import { formatBytes } from "@/lib/utils";
-import { encodeBase64Url } from "@/lib/tool-utils";
+import { bytesToBase64, formatBytes } from "@/lib/utils";
 
 // ------------------------------------------------------------------
 // Types
@@ -41,7 +40,7 @@ export interface JsonValueProps {
 export function usePrismHtml(code: string, language: string) {
   return useMemo(() => {
     const grammar = Prism.languages[language as keyof typeof Prism.languages];
-    if (!grammar) return code;
+    if (!grammar || typeof grammar !== "object") return escapeHtml(code);
     return Prism.highlight(code, grammar, language);
   }, [code, language]);
 }
@@ -143,8 +142,10 @@ function indentText(level: number): string {
 }
 
 export function formatHtmlPretty(html: string): string {
+  if (!html.trim()) return "";
   const doc = new DOMParser().parseFromString(html, "text/html");
-  const root = doc.body ?? doc.documentElement;
+  const isFullDoc = /<(?:html|head|!doctype)\b/i.test(html);
+  const root = isFullDoc ? doc.documentElement : (doc.body ?? doc.documentElement);
   const voidElements = new Set(["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"]);
   let out = "";
   const walk = (node: Node, depth: number) => {
@@ -157,7 +158,7 @@ export function formatHtmlPretty(html: string): string {
       if (child.nodeType !== Node.ELEMENT_NODE) return;
       const el = child as Element;
       const tag = el.tagName.toLowerCase();
-      const attrs = Array.from(el.attributes).map((a) => `${a.name}="${a.value}"`).join(" ");
+      const attrs = Array.from(el.attributes).map((a) => `${a.name}="${a.value.replace(/"/g, "&quot;")}"`).join(" ");
       const open = attrs ? `<${tag} ${attrs}>` : `<${tag}>`;
       if (voidElements.has(tag)) { out += indentText(depth) + open + "\n"; return; }
       const hasBlockChildren = Array.from(el.childNodes).some((c) => c.nodeType === Node.ELEMENT_NODE);
@@ -171,7 +172,14 @@ export function formatHtmlPretty(html: string): string {
       out += indentText(depth) + `</${tag}>` + "\n";
     });
   };
-  walk(root, 0);
+  if (isFullDoc && root) {
+    const tag = root.tagName.toLowerCase();
+    out += `<${tag}>\n`;
+    walk(root, 1);
+    out += `</${tag}>\n`;
+  } else if (root) {
+    walk(root, 0);
+  }
   return out.trim();
 }
 
@@ -181,20 +189,32 @@ export function minifyHtml(html: string): string {
 
 export function formatCssPretty(css: string): string {
   const cleaned = css.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\s+/g, " ").trim();
+  if (!cleaned) return "";
   let depth = 0;
   let out = "";
+  let skipSpace = false;
   for (let i = 0; i < cleaned.length; i++) {
     const ch = cleaned[i];
-    if (ch === "{") { out += " {\n" + indentText(depth + 1); depth += 1; }
-    else if (ch === "}") {
+    if (skipSpace && ch === " ") continue;
+    skipSpace = false;
+    if (ch === "{") {
+      out = out.replace(/[ \t]+$/, "");
+      out += " {\n" + indentText(depth + 1);
+      depth += 1;
+      skipSpace = true;
+    } else if (ch === "}") {
       out = out.replace(/[ \t]*\n?$/, "");
       depth = Math.max(0, depth - 1);
       out += "\n" + indentText(depth) + "}";
       const next = cleaned[i + 1];
       if (next === ",") out += ",";
-      else out += "\n" + indentText(depth);
-    } else if (ch === ";") { out += ";\n" + indentText(depth); }
-    else { out += ch; }
+      else { out += "\n" + indentText(depth); skipSpace = true; }
+    } else if (ch === ";") {
+      out += ";\n" + indentText(depth);
+      skipSpace = true;
+    } else {
+      out += ch;
+    }
   }
   return out.replace(/\n+$/, "\n");
 }
@@ -207,7 +227,7 @@ export function minifyCss(css: string): string {
 
 type CronField = Set<number>;
 
-export function parseCronField(raw: string, max: number): CronField | null {
+export function parseCronField(raw: string, max: number, min = 0): CronField | null {
   const values = new Set<number>();
   const parts = raw.split(",");
   for (const part of parts) {
@@ -215,34 +235,58 @@ export function parseCronField(raw: string, max: number): CronField | null {
     if (!match) return null;
     const [, startRaw, endRaw, stepRaw] = match;
     const step = stepRaw ? parseInt(stepRaw, 10) : 1;
-    const from = startRaw === "*" ? 0 : parseInt(startRaw, 10);
-    const to = endRaw ? parseInt(endRaw, 10) : startRaw === "*" ? max : from;
-    if (step < 1 || from > to || to > max) return null;
+    const from = startRaw === "*" ? min : parseInt(startRaw, 10);
+    const to = endRaw ? parseInt(endRaw, 10) : (startRaw === "*" || stepRaw) ? max : from;
+    if (step < 1 || from < min || from > to || to > max) return null;
     for (let v = from; v <= to; v += step) values.add(v);
   }
   return values;
 }
 
-export function cronMatches(expr: string, date: Date): boolean {
+function parseCron(expr: string) {
   const fields = expr.trim().split(/\s+/);
-  if (fields.length !== 5) return false;
-  const minutes = parseCronField(fields[0], 59);
-  const hours = parseCronField(fields[1], 23);
-  const dom = parseCronField(fields[2], 31);
-  const months = parseCronField(fields[3], 12);
-  const dow = parseCronField(fields[4], 6);
-  if (!minutes || !hours || !dom || !months || !dow) return false;
-  return minutes.has(date.getMinutes()) && hours.has(date.getHours()) && dom.has(date.getDate()) && months.has(date.getMonth() + 1) && dow.has(date.getDay());
+  if (fields.length !== 5) return null;
+  const minutes = parseCronField(fields[0], 59, 0);
+  const hours = parseCronField(fields[1], 23, 0);
+  const dom = parseCronField(fields[2], 31, 1);
+  const months = parseCronField(fields[3], 12, 1);
+  const dow = parseCronField(fields[4], 6, 0);
+  if (!minutes || !hours || !dom || !months || !dow) return null;
+  return { minutes, hours, dom, months, dow };
+}
+
+export function cronMatches(expr: string, date: Date): boolean {
+  const parsed = parseCron(expr);
+  if (!parsed) return false;
+  return (
+    parsed.minutes.has(date.getMinutes()) &&
+    parsed.hours.has(date.getHours()) &&
+    parsed.dom.has(date.getDate()) &&
+    parsed.months.has(date.getMonth() + 1) &&
+    parsed.dow.has(date.getDay())
+  );
 }
 
 export function cronNextRuns(expr: string, count: number): Date[] {
+  const parsed = parseCron(expr);
+  if (!parsed || count <= 0) return [];
   const runs: Date[] = [];
-  const now = new Date(Date.now());
-  now.setSeconds(0, 0);
-  const cursor = new Date(now.getTime());
+  const cursor = new Date(Date.now());
+  cursor.setSeconds(0, 0);
   const deadline = cursor.getTime() + 5 * 366 * 24 * 60 * 60 * 1000;
   while (runs.length < count && cursor.getTime() < deadline) {
-    if (cronMatches(expr, cursor)) runs.push(new Date(cursor.getTime()));
+    if (!parsed.months.has(cursor.getMonth() + 1) || !parsed.dom.has(cursor.getDate()) || !parsed.dow.has(cursor.getDay())) {
+      cursor.setDate(cursor.getDate() + 1);
+      cursor.setHours(0, 0, 0, 0);
+      continue;
+    }
+    if (!parsed.hours.has(cursor.getHours())) {
+      cursor.setHours(cursor.getHours() + 1, 0, 0, 0);
+      continue;
+    }
+    if (parsed.minutes.has(cursor.getMinutes())) {
+      runs.push(new Date(cursor.getTime()));
+    }
     cursor.setTime(cursor.getTime() + 60_000);
   }
   return runs;
@@ -309,10 +353,18 @@ export function csvToJsonText(text: string, delimiter: string): string {
 
 export function jsonToCsvText(json: string, delimiter: string): string {
   const parsed = JSON.parse(json);
-  if (!Array.isArray(parsed) || parsed.length === 0) throw new Error("JSON must be a non-empty array of objects.");
+  if (!Array.isArray(parsed) || parsed.length === 0 || parsed.some((item) => typeof item !== "object" || item === null || Array.isArray(item))) {
+    throw new Error("JSON must be a non-empty array of objects.");
+  }
   const headers = Array.from(parsed.reduce<Set<string>>((acc, item) => { Object.keys(item as object).forEach((key) => acc.add(key)); return acc; }, new Set<string>()));
-  const lines = [headers.join(delimiter)];
-  parsed.forEach((item) => { lines.push(headers.map((header) => escapeCsvCell(String((item as Record<string, unknown>)[header] ?? ""), delimiter)).join(delimiter)); });
+  const lines = [headers.map((header) => escapeCsvCell(header, delimiter)).join(delimiter)];
+  parsed.forEach((item) => {
+    lines.push(headers.map((header) => {
+      const val = (item as Record<string, unknown>)[header];
+      const str = val === null || val === undefined ? "" : typeof val === "object" ? JSON.stringify(val) : String(val);
+      return escapeCsvCell(str, delimiter);
+    }).join(delimiter));
+  });
   return lines.join("\n");
 }
 
@@ -325,11 +377,11 @@ export function tsTypeName(name: string): string {
   return cleaned;
 }
 
-export function inferTsType(value: unknown, name: string, interfaces: string[], seen: Map<object, string>): string {
+export function inferTsType(value: unknown, name: string, interfaces: string[], seen: Map<object, string>, usedNames = new Set<string>()): string {
   if (value === null) return "null";
   if (Array.isArray(value)) {
     if (value.length === 0) return "unknown[]";
-    const itemTypes = Array.from(new Set(value.map((item) => inferTsType(item, `${name}Item`, interfaces, seen))));
+    const itemTypes = Array.from(new Set(value.map((item) => inferTsType(item, `${name}Item`, interfaces, seen, usedNames))));
     return itemTypes.length === 1 ? `${itemTypes[0]}[]` : `(${itemTypes.join(" | ")})[]`;
   }
   switch (typeof value) {
@@ -341,13 +393,20 @@ export function inferTsType(value: unknown, name: string, interfaces: string[], 
     case "object": {
       const existing = seen.get(value as object);
       if (existing) return existing;
-      const typeName = tsTypeName(name);
+      const baseName = tsTypeName(name);
+      let typeName = baseName;
+      let suffix = 2;
+      while (usedNames.has(typeName)) {
+        typeName = `${baseName}${suffix}`;
+        suffix += 1;
+      }
+      usedNames.add(typeName);
       seen.set(value as object, typeName);
       const fields = Object.entries(value as Record<string, unknown>);
       const body = fields.map(([key, fieldValue]) => {
         const safeKey = /^[a-zA-Z_$][a-zA-Z0-9_$]*$/.test(key) ? key : `"${key}"`;
         const optional = fieldValue === null || fieldValue === undefined ? "?" : "";
-        return `  ${safeKey}${optional}: ${inferTsType(fieldValue, `${typeName}${tsTypeName(key)}`, interfaces, seen)};`;
+        return `  ${safeKey}${optional}: ${inferTsType(fieldValue, `${typeName}${tsTypeName(key)}`, interfaces, seen, usedNames)};`;
       }).join("\n");
       interfaces.push(`export interface ${typeName} {\n${body}\n}`);
       return typeName;
@@ -360,9 +419,17 @@ export function jsonToTsText(jsonText: string, rootName: string): string {
   const parsed = JSON.parse(jsonText);
   const interfaces: string[] = [];
   const seen = new Map<object, string>();
-  const root = inferTsType(parsed, rootName, interfaces, seen);
+  const usedNames = new Set<string>();
+  const root = inferTsType(parsed, rootName, interfaces, seen, usedNames);
   if (!/^[\w$]+$/.test(root) || !interfaces.some((i) => i.startsWith(`export interface ${root}`))) {
-    interfaces.push(`export interface ${tsTypeName(rootName)} {\n  value: ${root};\n}`);
+    const fallbackName = tsTypeName(rootName);
+    let uniqueFallback = fallbackName;
+    let suffix = 2;
+    while (usedNames.has(uniqueFallback)) {
+      uniqueFallback = `${fallbackName}${suffix}`;
+      suffix += 1;
+    }
+    interfaces.push(`export interface ${uniqueFallback} {\n  value: ${root};\n}`);
   }
   return interfaces.join("\n\n") + "\n";
 }
@@ -370,12 +437,13 @@ export function jsonToTsText(jsonText: string, rootName: string): string {
 // --- HMAC signing ---
 
 export function hmacSign(secret: string, data: string, algorithm: "HS256" | "HS384" | "HS512"): Promise<string> {
+  if (!secret) return Promise.reject(new Error("Secret must not be empty."));
   const encoder = new TextEncoder();
   const hash = { HS256: "SHA-256", HS384: "SHA-384", HS512: "SHA-512" }[algorithm];
   return crypto.subtle
     .importKey("raw", encoder.encode(secret), { name: "HMAC", hash: { name: hash } }, false, ["sign"])
     .then((key) => crypto.subtle.sign("HMAC", key, encoder.encode(data)))
-    .then((buffer) => encodeBase64Url(Array.from(new Uint8Array(buffer), (byte) => String.fromCharCode(byte)).join("")));
+    .then((buffer) => bytesToBase64(new Uint8Array(buffer)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, ""));
 }
 
 // --- .env parser ---
@@ -412,8 +480,9 @@ export function minifySvg(svg: string): string {
 // --- Color contrast ---
 
 export function contrastRatio(foreground: string, background: string): number {
-  const luminance = (hex: string) => {
-    const raw = hex.replace("#", "");
+  const luminance = (hex: string): number | null => {
+    const raw = hex.trim().replace(/^#/, "");
+    if (!/^([a-f\d]{3}|[a-f\d]{6})$/i.test(raw)) return null;
     const full = raw.length === 3 ? raw.split("").map((c) => c + c).join("") : raw;
     const channels = [0, 2, 4].map((i) => {
       const c = parseInt(full.slice(i, i + 2), 16) / 255;
@@ -421,8 +490,11 @@ export function contrastRatio(foreground: string, background: string): number {
     });
     return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2];
   };
-  const light = Math.max(luminance(foreground), luminance(background));
-  const dark = Math.min(luminance(foreground), luminance(background));
+  const l1 = luminance(foreground);
+  const l2 = luminance(background);
+  if (l1 === null || l2 === null) return 1;
+  const light = Math.max(l1, l2);
+  const dark = Math.min(l1, l2);
   return (light + 0.05) / (dark + 0.05);
 }
 

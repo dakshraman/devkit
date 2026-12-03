@@ -31,7 +31,16 @@ export default function RegexTool({ tool }: { tool: Tool }) {
     error = e instanceof Error ? e.message : "Invalid regex";
   }
 
-  const result = useMemo(() => (regex ? [...text.matchAll(regex)] : []), [regex, text]);
+  const result = useMemo(() => {
+    if (!regex) return [];
+    try {
+      if (regex.global) return [...text.matchAll(regex)];
+      const match = regex.exec(text);
+      return match ? [match] : [];
+    } catch {
+      return [];
+    }
+  }, [regex, text]);
 
   const highlightedText = useMemo(() => {
     if (!regex || result.length === 0) return escapeHtml(text);

@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Icon } from "@iconify/react";
 import { Button } from "@/components/ui/button";
 import { SafeHtml } from "@/components/ui/safe-html";
@@ -20,6 +20,7 @@ export default function JsonFormatterTool({ tool }: { tool: Tool }) {
   const [sortKeys, setSortKeys] = useState(false);
   const [output, setOutput] = useState("");
   const [error, setError] = useState("");
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const parsed = safeJsonParse(text);
   const summary = parsed.ok ? jsonSummary(parsed.value) : null;
   const debouncedText = useDebounce(text, 500);
@@ -101,20 +102,28 @@ export default function JsonFormatterTool({ tool }: { tool: Tool }) {
                 <SelectItem value="8">8 spaces</SelectItem>
               </SelectContent>
             </Select>
-            <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-dashed border-border px-3 py-2 text-sm text-muted-foreground">
-              <Icon icon="lucide:upload" className="size-4" />
-              Upload JSON
-              <input
-                type="file"
-                accept=".json,application/json,text/json"
-                className="hidden"
-                onChange={async (e) => {
-                  const file = e.target.files?.[0];
-                  if (!file) return;
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".json,application/json,text/json"
+              className="hidden"
+              onChange={async (e) => {
+                const file = e.target.files?.[0];
+                if (!file) return;
+                try {
                   setText(await file.text());
-                }}
-              />
-            </label>
+                  setError("");
+                } catch {
+                  setError("Unable to read uploaded file.");
+                } finally {
+                  e.target.value = "";
+                }
+              }}
+            />
+            <Button type="button" variant="outline" size="sm" onClick={() => fileInputRef.current?.click()}>
+              <Icon icon="lucide:upload" className="mr-1.5 size-4" />
+              Upload JSON
+            </Button>
             <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-dashed border-border px-3 py-2 text-sm text-muted-foreground">
               <input
                 type="checkbox"

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Icon } from "@iconify/react";
 import { PDFDocument } from "pdf-lib";
 import { Button } from "@/components/ui/button";
@@ -22,43 +22,90 @@ interface ImageItem {
 }
 
 export default function ImageToPdfTool({ tool }: { tool: Tool }) {
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const itemsRef = useRef<ImageItem[]>([]);
   const [items, setItems] = useState<ImageItem[]>([]);
   const [pageSize, setPageSize] = useState<"a4" | "letter" | "fit">("a4");
   const [orientation, setOrientation] = useState<"auto" | "portrait" | "landscape">("auto");
   const [margin, setMargin] = useState<"none" | "small" | "normal">("small");
   const [processing, setProcessing] = useState(false);
+  const [dragActive, setDragActive] = useState(false);
   const [error, setError] = useState("");
   const [downloadUrl, setDownloadUrl] = useState<string | null>(null);
   const [resultStats, setResultStats] = useState<{ pages: number; size: number } | null>(null);
 
-  const onFilesSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files;
-    if (!files || files.length === 0) return;
+  useEffect(() => {
+    itemsRef.current = items;
+  }, [items]);
+
+  useEffect(() => {
+    return () => {
+      for (const item of itemsRef.current) {
+        URL.revokeObjectURL(item.previewUrl);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (downloadUrl) URL.revokeObjectURL(downloadUrl);
+    };
+  }, [downloadUrl]);
+
+  const processFiles = async (files: FileList | File[]) => {
+    const fileList = Array.from(files);
+    if (fileList.length === 0) return;
     setError("");
 
-    try {
-      const newItems: ImageItem[] = [];
-      for (const file of Array.from(files)) {
-        if (!file.type.startsWith("image/")) continue;
-        try {
-          const loaded = await loadImageFromFile(file);
-          newItems.push({
-            id: `${file.name}-${Date.now()}-${Math.random()}`,
-            file,
-            name: file.name,
-            size: file.size,
-            width: loaded.width,
-            height: loaded.height,
-            previewUrl: loaded.dataUrl,
-          });
-        } catch (err) {
-          setError(`Could not load image: ${file.name}`);
-        }
+    const newItems: ImageItem[] = [];
+    const skipped: string[] = [];
+    for (const file of fileList) {
+      if (!file.type.startsWith("image/")) {
+        skipped.push(file.name);
+        continue;
       }
+      try {
+        const loaded = await loadImageFromFile(file);
+        if (loaded.width <= 0 || loaded.height <= 0) {
+          URL.revokeObjectURL(loaded.dataUrl);
+          skipped.push(file.name);
+          continue;
+        }
+        newItems.push({
+          id: `${file.name}-${Date.now()}-${Math.random()}`,
+          file,
+          name: file.name,
+          size: file.size,
+          width: loaded.width,
+          height: loaded.height,
+          previewUrl: loaded.dataUrl,
+        });
+      } catch {
+        skipped.push(file.name);
+      }
+    }
+    if (skipped.length > 0) {
+      setError(`Could not load: ${skipped.join(", ")}. Please use valid image files.`);
+    }
+    if (newItems.length > 0) {
       setItems((prev) => [...prev, ...newItems]);
       setDownloadUrl(null);
-    } finally {
-      e.target.value = "";
+      setResultStats(null);
+    }
+  };
+
+  const onFilesSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (e.target.files) {
+      await processFiles(e.target.files);
+    }
+    e.target.value = "";
+  };
+
+  const onDrop = async (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setDragActive(false);
+    if (e.dataTransfer.files) {
+      await processFiles(e.dataTransfer.files);
     }
   };
 
@@ -87,11 +134,18 @@ export default function ImageToPdfTool({ tool }: { tool: Tool }) {
   };
 
   const remove = (index: number) => {
-    setItems((prev) => prev.filter((_, i) => i !== index));
+    setItems((prev) => {
+      const target = prev[index];
+      if (target) URL.revokeObjectURL(target.previewUrl);
+      return prev.filter((_, i) => i !== index);
+    });
     setDownloadUrl(null);
   };
 
   const clearAll = () => {
+    for (const item of items) {
+      URL.revokeObjectURL(item.previewUrl);
+    }
     setItems([]);
     setDownloadUrl(null);
     setResultStats(null);
@@ -111,60 +165,67 @@ export default function ImageToPdfTool({ tool }: { tool: Tool }) {
       for (const item of items) {
         // Convert image to clean PNG blob via canvas
         const loaded = await loadImageFromFile(item.file);
-        const canvas = renderToCanvas(loaded.img, loaded.width, loaded.height);
-        const blob = await canvasToBlob(canvas, "image/png");
-        const arrayBuf = await blob.arrayBuffer();
-        const embeddedImg = await pdfDoc.embedPng(arrayBuf);
+        try {
+          if (loaded.width <= 0 || loaded.height <= 0) {
+            throw new Error(`Invalid dimensions for image: ${item.name}`);
+          }
+          const canvas = renderToCanvas(loaded.img, loaded.width, loaded.height);
+          const blob = await canvasToBlob(canvas, "image/png");
+          const arrayBuf = await blob.arrayBuffer();
+          const embeddedImg = await pdfDoc.embedPng(arrayBuf);
 
-        let pageWidth: number;
-        let pageHeight: number;
+          let pageWidth: number;
+          let pageHeight: number;
 
-        if (pageSize === "fit") {
-          pageWidth = loaded.width + marginPt * 2;
-          pageHeight = loaded.height + marginPt * 2;
-        } else {
-          // A4 = 595.28 x 841.89, Letter = 612 x 792
-          const standardDim =
-            pageSize === "a4"
-              ? { w: 595.28, h: 841.89 }
-              : { w: 612, h: 792 };
+          if (pageSize === "fit") {
+            pageWidth = loaded.width + marginPt * 2;
+            pageHeight = loaded.height + marginPt * 2;
+          } else {
+            // A4 = 595.28 x 841.89, Letter = 612 x 792
+            const standardDim =
+              pageSize === "a4"
+                ? { w: 595.28, h: 841.89 }
+                : { w: 612, h: 792 };
 
-          const isLandscape =
-            orientation === "landscape" ||
-            (orientation === "auto" && loaded.width > loaded.height);
+            const isLandscape =
+              orientation === "landscape" ||
+              (orientation === "auto" && loaded.width > loaded.height);
 
-          pageWidth = isLandscape ? standardDim.h : standardDim.w;
-          pageHeight = isLandscape ? standardDim.w : standardDim.h;
+            pageWidth = isLandscape ? standardDim.h : standardDim.w;
+            pageHeight = isLandscape ? standardDim.w : standardDim.h;
+          }
+
+          const page = pdfDoc.addPage([pageWidth, pageHeight]);
+
+          // Calculate fitted image dimensions maintaining aspect ratio
+          const availWidth = Math.max(1, pageWidth - marginPt * 2);
+          const availHeight = Math.max(1, pageHeight - marginPt * 2);
+          const imgAspect = loaded.width / loaded.height;
+          const pageAspect = availWidth / availHeight;
+
+          let drawWidth: number;
+          let drawHeight: number;
+
+          if (imgAspect > pageAspect) {
+            drawWidth = availWidth;
+            drawHeight = availWidth / imgAspect;
+          } else {
+            drawHeight = availHeight;
+            drawWidth = availHeight * imgAspect;
+          }
+
+          const x = marginPt + (availWidth - drawWidth) / 2;
+          const y = marginPt + (availHeight - drawHeight) / 2;
+
+          page.drawImage(embeddedImg, {
+            x,
+            y,
+            width: drawWidth,
+            height: drawHeight,
+          });
+        } finally {
+          URL.revokeObjectURL(loaded.dataUrl);
         }
-
-        const page = pdfDoc.addPage([pageWidth, pageHeight]);
-
-        // Calculate fitted image dimensions maintaining aspect ratio
-        const availWidth = pageWidth - marginPt * 2;
-        const availHeight = pageHeight - marginPt * 2;
-        const imgAspect = loaded.width / loaded.height;
-        const pageAspect = availWidth / availHeight;
-
-        let drawWidth: number;
-        let drawHeight: number;
-
-        if (imgAspect > pageAspect) {
-          drawWidth = availWidth;
-          drawHeight = availWidth / imgAspect;
-        } else {
-          drawHeight = availHeight;
-          drawWidth = availHeight * imgAspect;
-        }
-
-        const x = marginPt + (availWidth - drawWidth) / 2;
-        const y = marginPt + (availHeight - drawHeight) / 2;
-
-        page.drawImage(embeddedImg, {
-          x,
-          y,
-          width: drawWidth,
-          height: drawHeight,
-        });
       }
 
       const pdfBytes = await pdfDoc.save();
@@ -184,27 +245,44 @@ export default function ImageToPdfTool({ tool }: { tool: Tool }) {
       <Panel title="Image to PDF" description="Convert JPG, PNG, and WebP images into a clean PDF document.">
         <div className="space-y-6">
           {/* Upload Box */}
-          <div className="flex flex-col items-center justify-center rounded-xl border-2 border-dashed border-border bg-muted/20 p-8 text-center transition hover:border-primary/50">
+          <div
+            onDragOver={(e) => {
+              e.preventDefault();
+              setDragActive(true);
+            }}
+            onDragLeave={() => setDragActive(false)}
+            onDrop={onDrop}
+            className={`flex flex-col items-center justify-center rounded-xl border-2 border-dashed p-8 text-center transition ${
+              dragActive
+                ? "border-primary bg-primary/5"
+                : "border-border bg-muted/20 hover:border-primary/50"
+            }`}
+          >
             <div className="flex size-12 items-center justify-center rounded-full bg-primary/10 text-primary mb-3">
               <Icon icon="lucide:image" className="size-6" />
             </div>
-            <h3 className="text-sm font-semibold">Select images to convert into PDF</h3>
+            <h3 className="text-sm font-semibold">Select or drop images to convert into PDF</h3>
             <p className="mt-1 text-xs text-muted-foreground">
               Supports PNG, JPG, WebP, and GIF. Images are processed locally.
             </p>
-            <label className="mt-4 cursor-pointer inline-flex">
-              <Button size="sm" type="button" className="pointer-events-none">
+            <div className="mt-4">
+              <Button
+                size="sm"
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+              >
                 <Icon icon="lucide:upload" className="mr-1.5 size-4" />
                 <span>Choose Images</span>
               </Button>
               <input
+                ref={fileInputRef}
                 type="file"
                 multiple
                 accept="image/*"
                 onChange={onFilesSelected}
                 className="hidden"
               />
-            </label>
+            </div>
           </div>
 
           {error && (
@@ -284,7 +362,7 @@ export default function ImageToPdfTool({ tool }: { tool: Tool }) {
               <div className="space-y-3">
                 <div className="flex items-center justify-between text-xs text-muted-foreground">
                   <span className="font-semibold text-foreground">{items.length} images selected</span>
-                  <Button variant="ghost" size="sm" onClick={clearAll} className="h-7 text-xs text-red-500">
+                  <Button type="button" variant="ghost" size="sm" onClick={clearAll} className="h-7 text-xs text-red-500">
                     Clear All
                   </Button>
                 </div>
@@ -316,6 +394,7 @@ export default function ImageToPdfTool({ tool }: { tool: Tool }) {
 
                       <div className="mt-2.5 flex items-center justify-end gap-1 border-t border-border/40 pt-2">
                         <Button
+                          type="button"
                           variant="ghost"
                           size="icon"
                           className="size-6 text-xs"
@@ -326,6 +405,7 @@ export default function ImageToPdfTool({ tool }: { tool: Tool }) {
                           <Icon icon="lucide:arrow-left" className="size-3" />
                         </Button>
                         <Button
+                          type="button"
                           variant="ghost"
                           size="icon"
                           className="size-6 text-xs"
@@ -336,6 +416,7 @@ export default function ImageToPdfTool({ tool }: { tool: Tool }) {
                           <Icon icon="lucide:arrow-right" className="size-3" />
                         </Button>
                         <Button
+                          type="button"
                           variant="ghost"
                           size="icon"
                           className="size-6 text-xs text-red-500"
@@ -353,6 +434,7 @@ export default function ImageToPdfTool({ tool }: { tool: Tool }) {
               {/* Action Buttons */}
               <div className="flex flex-wrap items-center justify-between gap-4 pt-2">
                 <Button
+                  type="button"
                   onClick={generatePdf}
                   disabled={processing || items.length === 0}
                   className="gap-2"
@@ -371,7 +453,7 @@ export default function ImageToPdfTool({ tool }: { tool: Tool }) {
                       download="converted-images.pdf"
                       className="inline-flex"
                     >
-                      <Button size="sm" variant="default" className="gap-1.5">
+                      <Button type="button" size="sm" variant="default" className="gap-1.5">
                         <Icon icon="lucide:download" className="size-4" />
                         <span>Download PDF</span>
                       </Button>

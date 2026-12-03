@@ -15,8 +15,8 @@ export default function LoremTool({ tool }: { tool: Tool }) {
     <Shell tool={tool}>
       <Panel title="Lorem Ipsum generator">
         <div className="grid gap-4 md:grid-cols-2">
-          <Input type="number" min={1} max={10} value={paragraphs} onChange={(e) => setParagraphs(Number(e.target.value))} />
-          <Input type="number" min={1} max={10} value={sentences} onChange={(e) => setSentences(Number(e.target.value))} />
+          <Input type="number" min={1} max={10} value={paragraphs} onChange={(e) => setParagraphs(Math.max(1, Math.min(10, Number(e.target.value) || 1)))} />
+          <Input type="number" min={1} max={10} value={sentences} onChange={(e) => setSentences(Math.max(1, Math.min(10, Number(e.target.value) || 1)))} />
         </div>
         <Textarea value={text} readOnly rows={12} />
         <div className="flex gap-2">

@@ -290,7 +290,7 @@ function parsePrismaSchema(input: string): { tables: ParsedTable[]; relationship
       const hasDefault = /@default/i.test(line);
       const isRelation = /@relation/i.test(line);
 
-      let isPrimaryKey = isId;
+      const isPrimaryKey = isId;
       let isForeignKey = false;
       let foreignKey: ParsedColumn["foreignKey"] = undefined;
 

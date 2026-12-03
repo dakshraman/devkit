@@ -22,7 +22,13 @@ export default function PasswordTool({ tool }: { tool: Tool }) {
     <Shell tool={tool}>
       <Panel title="Password generator">
         <div className="grid gap-4 lg:grid-cols-2">
-          <Input type="number" min={4} max={128} value={length} onChange={(e) => setLength(Number(e.target.value))} />
+          <Input
+            type="number"
+            min={4}
+            max={128}
+            value={length}
+            onChange={(e) => setLength(Math.max(4, Math.min(128, Number(e.target.value) || 4)))}
+          />
           <Button onClick={generate}>Generate</Button>
         </div>
         <div className="flex flex-wrap gap-4 text-sm">

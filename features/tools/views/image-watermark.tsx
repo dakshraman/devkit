@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useRef } from "react";
 import { Icon } from "@iconify/react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -13,6 +13,9 @@ import type { Tool } from "@/types";
 type Position = "tl" | "tc" | "tr" | "cl" | "cc" | "cr" | "bl" | "bc" | "br" | "tile";
 
 export default function ImageWatermarkTool({ tool }: { tool: Tool }) {
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const loadedUrlRef = useRef<string | null>(null);
+  const renderSeqRef = useRef(0);
   const [file, setFile] = useState<File | null>(null);
   const [loadedImg, setLoadedImg] = useState<HTMLImageElement | null>(null);
   const [origWidth, setOrigWidth] = useState(0);
@@ -27,117 +30,143 @@ export default function ImageWatermarkTool({ tool }: { tool: Tool }) {
   const [position, setPosition] = useState<Position>("cc");
 
   // Output
+  const [dragActive, setDragActive] = useState(false);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [outputBlob, setOutputBlob] = useState<Blob | null>(null);
   const [error, setError] = useState("");
 
-  const onFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const f = e.target.files?.[0];
-    if (!f) return;
+  useEffect(() => {
+    return () => {
+      if (loadedUrlRef.current) URL.revokeObjectURL(loadedUrlRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (previewUrl) URL.revokeObjectURL(previewUrl);
+    };
+  }, [previewUrl]);
+
+  const loadImage = async (f: File) => {
+    if (!f.type.startsWith("image/")) {
+      setError("Please select a valid image file.");
+      return;
+    }
     setError("");
 
     try {
       const loaded = await loadImageFromFile(f);
+      if (loaded.width <= 0 || loaded.height <= 0) {
+        URL.revokeObjectURL(loaded.dataUrl);
+        setError("Image has invalid dimensions.");
+        return;
+      }
+      if (loadedUrlRef.current) URL.revokeObjectURL(loadedUrlRef.current);
+      loadedUrlRef.current = loaded.dataUrl;
       setFile(f);
       setLoadedImg(loaded.img);
       setOrigWidth(loaded.width);
       setOrigHeight(loaded.height);
       // Automatically adjust default font size relative to image dimensions
-      setFontSize(Math.max(18, Math.round(loaded.width / 22)));
+      setFontSize(Math.max(12, Math.min(140, Math.round(loaded.width / 22))));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load image.");
-    } finally {
-      e.target.value = "";
     }
   };
 
-  const renderWatermark = useCallback(async () => {
+  const onFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const f = e.target.files?.[0];
+    if (f) await loadImage(f);
+    e.target.value = "";
+  };
+
+  const onDrop = async (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setDragActive(false);
+    const f = e.dataTransfer.files?.[0];
+    if (f) await loadImage(f);
+  };
+
+  useEffect(() => {
     if (!loadedImg || origWidth <= 0 || origHeight <= 0) return;
+    let active = true;
+    const seq = ++renderSeqRef.current;
 
-    const canvas = document.createElement("canvas");
-    canvas.width = origWidth;
-    canvas.height = origHeight;
+    (async () => {
+      const canvas = document.createElement("canvas");
+      canvas.width = origWidth;
+      canvas.height = origHeight;
 
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-
-    // Draw base image
-    ctx.drawImage(loadedImg, 0, 0, origWidth, origHeight);
-
-    if (!text.trim()) {
-      try {
-        const blob = await canvasToBlob(canvas, "image/png");
-        setOutputBlob(blob);
-        const url = URL.createObjectURL(blob);
-        setPreviewUrl((prev) => {
-          if (prev) URL.revokeObjectURL(prev);
-          return url;
-        });
-      } catch {
-        // ignore
+      const ctx = canvas.getContext("2d");
+      if (!ctx) {
+        if (active && seq === renderSeqRef.current) {
+          setError("Canvas is not supported in this browser.");
+        }
+        return;
       }
-      return;
-    }
 
-    // Configure text styling
-    ctx.font = `bold ${fontSize}px sans-serif`;
-    ctx.fillStyle = color;
-    ctx.globalAlpha = opacity / 100;
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
+      // Draw base image
+      ctx.drawImage(loadedImg, 0, 0, origWidth, origHeight);
 
-    const rad = (rotation * Math.PI) / 180;
+      if (text.trim()) {
+        // Configure text styling
+        ctx.font = `bold ${fontSize}px sans-serif`;
+        ctx.fillStyle = color;
+        ctx.globalAlpha = opacity / 100;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
 
-    if (position === "tile") {
-      // Repeat tiled pattern across the canvas
-      const stepX = fontSize * 8;
-      const stepY = fontSize * 4;
+        const rad = (rotation * Math.PI) / 180;
 
-      for (let x = -origWidth; x < origWidth * 2; x += stepX) {
-        for (let y = -origHeight; y < origHeight * 2; y += stepY) {
+        if (position === "tile") {
+          // Repeat tiled pattern across the canvas
+          const stepX = Math.max(1, fontSize * 8);
+          const stepY = Math.max(1, fontSize * 4);
+
+          for (let x = -origWidth; x < origWidth * 2; x += stepX) {
+            for (let y = -origHeight; y < origHeight * 2; y += stepY) {
+              ctx.save();
+              ctx.translate(x, y);
+              ctx.rotate(rad);
+              ctx.fillText(text, 0, 0);
+              ctx.restore();
+            }
+          }
+        } else {
+          // Fixed 9-point grid positioning
+          let posX = origWidth / 2;
+          let posY = origHeight / 2;
+          const padding = fontSize * 1.5;
+
+          if (position.includes("l")) posX = padding;
+          if (position.includes("r")) posX = origWidth - padding;
+          if (position.includes("t")) posY = padding;
+          if (position.includes("b")) posY = origHeight - padding;
+
           ctx.save();
-          ctx.translate(x, y);
+          ctx.translate(posX, posY);
           ctx.rotate(rad);
           ctx.fillText(text, 0, 0);
           ctx.restore();
         }
       }
-    } else {
-      // Fixed 9-point grid positioning
-      let posX = origWidth / 2;
-      let posY = origHeight / 2;
-      const padding = fontSize * 1.5;
 
-      if (position.includes("l")) posX = padding;
-      if (position.includes("r")) posX = origWidth - padding;
-      if (position.includes("t")) posY = padding;
-      if (position.includes("b")) posY = origHeight - padding;
+      try {
+        const blob = await canvasToBlob(canvas, "image/png");
+        if (!active || seq !== renderSeqRef.current) return;
+        setOutputBlob(blob);
+        const url = URL.createObjectURL(blob);
+        setPreviewUrl(url);
+      } catch (err) {
+        if (!active || seq !== renderSeqRef.current) return;
+        setError(err instanceof Error ? err.message : "Canvas export failed.");
+      }
+    })();
 
-      ctx.save();
-      ctx.translate(posX, posY);
-      ctx.rotate(rad);
-      ctx.fillText(text, 0, 0);
-      ctx.restore();
-    }
-
-    try {
-      const blob = await canvasToBlob(canvas, "image/png");
-      setOutputBlob(blob);
-      const url = URL.createObjectURL(blob);
-      setPreviewUrl((prev) => {
-        if (prev) URL.revokeObjectURL(prev);
-        return url;
-      });
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Canvas export failed.");
-    }
+    return () => {
+      active = false;
+    };
   }, [loadedImg, origWidth, origHeight, text, color, fontSize, opacity, rotation, position]);
-
-  useEffect(() => {
-    if (loadedImg) {
-      renderWatermark();
-    }
-  }, [renderWatermark, loadedImg]);
 
   const downloadResult = () => {
     if (!outputBlob || !file) return;
@@ -150,26 +179,43 @@ export default function ImageWatermarkTool({ tool }: { tool: Tool }) {
       <Panel title="Watermark Image" description="Add customizable text watermarks to your images with live position & opacity controls.">
         <div className="space-y-6">
           {!file ? (
-            <div className="flex flex-col items-center justify-center rounded-xl border-2 border-dashed border-border bg-muted/20 p-8 text-center transition hover:border-primary/50">
+            <div
+              onDragOver={(e) => {
+                e.preventDefault();
+                setDragActive(true);
+              }}
+              onDragLeave={() => setDragActive(false)}
+              onDrop={onDrop}
+              className={`flex flex-col items-center justify-center rounded-xl border-2 border-dashed p-8 text-center transition ${
+                dragActive
+                  ? "border-primary bg-primary/5"
+                  : "border-border bg-muted/20 hover:border-primary/50"
+              }`}
+            >
               <div className="flex size-12 items-center justify-center rounded-full bg-primary/10 text-primary mb-3">
                 <Icon icon="lucide:stamp" className="size-6" />
               </div>
-              <h3 className="text-sm font-semibold">Select an image to watermark</h3>
+              <h3 className="text-sm font-semibold">Select or drop an image to watermark</h3>
               <p className="mt-1 text-xs text-muted-foreground">
                 All watermarking happens locally on your machine.
               </p>
-              <label className="mt-4 cursor-pointer inline-flex">
-                <Button size="sm" type="button" className="pointer-events-none">
+              <div className="mt-4">
+                <Button
+                  size="sm"
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                >
                   <Icon icon="lucide:upload" className="mr-1.5 size-4" />
                   <span>Choose Image</span>
                 </Button>
                 <input
+                  ref={fileInputRef}
                   type="file"
                   accept="image/*"
                   onChange={onFileSelected}
                   className="hidden"
                 />
-              </label>
+              </div>
             </div>
           ) : (
             <div className="space-y-6">
@@ -182,13 +228,19 @@ export default function ImageWatermarkTool({ tool }: { tool: Tool }) {
                   </p>
                 </div>
                 <Button
+                  type="button"
                   variant="outline"
                   size="sm"
                   onClick={() => {
+                    if (loadedUrlRef.current) {
+                      URL.revokeObjectURL(loadedUrlRef.current);
+                      loadedUrlRef.current = null;
+                    }
                     setFile(null);
                     setLoadedImg(null);
                     setPreviewUrl(null);
                     setOutputBlob(null);
+                    setError("");
                   }}
                   className="text-xs"
                 >
@@ -278,6 +330,7 @@ export default function ImageWatermarkTool({ tool }: { tool: Tool }) {
                     <div className="flex items-center justify-between">
                       <label className="text-xs font-semibold text-foreground">Placement</label>
                       <Button
+                        type="button"
                         size="sm"
                         variant={position === "tile" ? "default" : "outline"}
                         onClick={() => setPosition(position === "tile" ? "cc" : "tile")}
@@ -336,6 +389,7 @@ export default function ImageWatermarkTool({ tool }: { tool: Tool }) {
 
                   <div className="mt-4 w-full">
                     <Button
+                      type="button"
                       onClick={downloadResult}
                       disabled={!outputBlob}
                       className="w-full gap-2"
@@ -346,6 +400,12 @@ export default function ImageWatermarkTool({ tool }: { tool: Tool }) {
                   </div>
                 </div>
               </div>
+            </div>
+          )}
+          {error && (
+            <div className="flex items-center gap-2 rounded-lg border border-red-500/20 bg-red-500/10 p-3 text-xs text-red-500">
+              <Icon icon="lucide:alert-circle" className="size-4 shrink-0" />
+              <span>{error}</span>
             </div>
           )}
         </div>

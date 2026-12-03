@@ -172,7 +172,12 @@ function greet(name) {
   };
 
   const copyHtml = async () => {
-    await navigator.clipboard.writeText(html);
+    if (typeof navigator === "undefined" || !navigator.clipboard) return;
+    try {
+      await navigator.clipboard.writeText(html);
+    } catch {
+      // ignore clipboard permission errors
+    }
   };
 
   const downloadMarkdown = () => {

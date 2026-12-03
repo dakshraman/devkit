@@ -2,7 +2,7 @@
 
 import Image from "next/image";
 import { Icon } from "@iconify/react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -13,16 +13,25 @@ import { blobToDataUrl, canvasToBlob, downloadDataUrl, loadImageFromFile, render
 import type { Tool } from "@/types";
 
 export default function ImageCompressTool({ tool }: { tool: Tool }) {
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const loadedUrlRef = useRef<string | null>(null);
   const [src, setSrc] = useState<HTMLImageElement | null>(null);
   const [meta, setMeta] = useState<{ name: string; size: number; width: number; height: number; preview: string } | null>(null);
   const [format, setFormat] = useState("image/webp");
   const [quality, setQuality] = useState(75);
   const [scale, setScale] = useState(100);
+  const [dragActive, setDragActive] = useState(false);
   const [result, setResult] = useState<{ url: string; size: number; width: number; height: number } | null>(null);
   const [error, setError] = useState("");
   const debouncedQuality = useDebounce(quality, 250);
   const debouncedScale = useDebounce(scale, 250);
   const debouncedFormat = useDebounce(format, 150);
+
+  useEffect(() => {
+    return () => {
+      if (loadedUrlRef.current) URL.revokeObjectURL(loadedUrlRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     if (!src || !meta) return;
@@ -48,9 +57,20 @@ export default function ImageCompressTool({ tool }: { tool: Tool }) {
 
   const onFile = async (file?: File) => {
     if (!file) return;
+    if (!file.type.startsWith("image/")) {
+      setError("Please select a valid image file.");
+      return;
+    }
     setError("");
     try {
       const loaded = await loadImageFromFile(file);
+      if (loaded.width <= 0 || loaded.height <= 0) {
+        URL.revokeObjectURL(loaded.dataUrl);
+        setError("Image has invalid dimensions.");
+        return;
+      }
+      if (loadedUrlRef.current) URL.revokeObjectURL(loadedUrlRef.current);
+      loadedUrlRef.current = loaded.dataUrl;
       setSrc(loaded.img);
       setMeta({ name: loaded.name, size: loaded.size, width: loaded.width, height: loaded.height, preview: loaded.dataUrl });
       setResult(null);
@@ -59,17 +79,50 @@ export default function ImageCompressTool({ tool }: { tool: Tool }) {
     }
   };
 
+  const onDrop = async (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setDragActive(false);
+    await onFile(e.dataTransfer.files?.[0]);
+  };
+
   const savings = meta && result ? meta.size - result.size : 0;
   const savingsPct = meta && result && meta.size > 0 ? Math.round((savings / meta.size) * 100) : 0;
 
   return (
     <Shell tool={tool}>
       <Panel title="Image compressor" description="Re-encode with live quality and scale controls plus size comparison.">
-        <label className="inline-flex w-fit cursor-pointer items-center gap-2 rounded-lg border border-dashed border-border px-3 py-2 text-sm text-muted-foreground">
-          <Icon icon="lucide:file-archive" className="size-4" />
-          {meta ? "Change image" : "Upload image"}
-          <input type="file" accept="image/*" className="hidden" onChange={(e) => onFile(e.target.files?.[0])} />
-        </label>
+        <div
+          onDragOver={(e) => {
+            e.preventDefault();
+            setDragActive(true);
+          }}
+          onDragLeave={() => setDragActive(false)}
+          onDrop={onDrop}
+          className={`inline-flex w-fit items-center gap-2 rounded-lg border border-dashed p-1 transition-colors ${
+            dragActive ? "border-primary bg-primary/5" : "border-border"
+          }`}
+        >
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={() => fileInputRef.current?.click()}
+            className="gap-2 text-muted-foreground"
+          >
+            <Icon icon="lucide:file-archive" className="size-4" />
+            <span>{meta ? "Change image" : "Upload or drop image"}</span>
+          </Button>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="image/*"
+            className="hidden"
+            onChange={(e) => {
+              onFile(e.target.files?.[0]);
+              e.target.value = "";
+            }}
+          />
+        </div>
         {error && <p className="text-sm text-red-500">{error}</p>}
         {meta && (
           <div className="grid gap-3 sm:grid-cols-3">
@@ -116,7 +169,7 @@ export default function ImageCompressTool({ tool }: { tool: Tool }) {
                   <Badge variant={savingsPct > 0 ? "success" : "outline"}>
                     {savingsPct > 0 ? `${savingsPct}% smaller` : "Not smaller"}
                   </Badge>
-                  <Button variant="outline" onClick={() => downloadDataUrl(result.url, `devkit-compressed.${format === "image/webp" ? "webp" : format === "image/jpeg" ? "jpg" : "png"}`)}>
+                  <Button type="button" variant="outline" onClick={() => downloadDataUrl(result.url, `devkit-compressed.${format === "image/webp" ? "webp" : format === "image/jpeg" ? "jpg" : "png"}`)}>
                     Download compressed
                   </Button>
                 </>

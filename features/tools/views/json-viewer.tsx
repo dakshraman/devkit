@@ -56,12 +56,12 @@ function JsonValue({ value, path, expanded, onToggle }: {
       <span className="text-muted-foreground">{isArray ? "[" : "{"}</span>
       {isOpen && (
         <span className="block border-l border-border pl-4">
-          {entries.map(([key, v]) => (
+          {entries.map(([key, v], index) => (
             <span key={key} className="block py-0.5">
               <span className="select-none text-muted-foreground">&quot;{key}&quot;</span>
               <span className="text-muted-foreground">: </span>
               <JsonValue value={v} path={`${path}.${key}`} expanded={expanded} onToggle={onToggle} />
-              {key !== String(count - 1) && <span className="text-muted-foreground">,</span>}
+              {index < count - 1 && <span className="text-muted-foreground">,</span>}
             </span>
           ))}
         </span>
@@ -71,12 +71,25 @@ function JsonValue({ value, path, expanded, onToggle }: {
   );
 }
 
+function collectExpandablePaths(value: unknown, path = "$", out = new Set<string>()): Set<string> {
+  if (value !== null && typeof value === "object") {
+    out.add(path);
+    const entries = Array.isArray(value)
+      ? value.map((v, i) => [String(i), v] as const)
+      : Object.entries(value as Record<string, unknown>);
+    for (const [k, v] of entries) {
+      collectExpandablePaths(v, `${path}.${k}`, out);
+    }
+  }
+  return out;
+}
+
 export default function JsonViewerTool({ tool }: { tool: Tool }) {
   const [input, setInput] = useState(JSON_SAMPLE);
-  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [expanded, setExpanded] = useState<Set<string>>(new Set(["$"]));
   const parsed = useMemo(() => safeJsonParse(input), [input]);
   const stats = useMemo(() => (parsed.ok ? jsonSummary(parsed.value) : null), [parsed]);
+  const allCollapsed = expanded.size === 0;
 
   const toggle = (path: string) => {
     if (expanded.has(path)) {
@@ -99,8 +112,12 @@ export default function JsonViewerTool({ tool }: { tool: Tool }) {
             {parsed.ok ? (
               <>
                 <Button variant="outline" size="sm" onClick={() => setInput(JSON.stringify(parsed.value, null, 2))}>Format</Button>
-                <Button variant="outline" size="sm" onClick={() => setCollapsed((prev) => (prev.size ? new Set() : new Set(["$"])))}>
-                  {collapsed.size ? "Expand all" : "Collapse all"}
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setExpanded(allCollapsed ? collectExpandablePaths(parsed.value) : new Set())}
+                >
+                  {allCollapsed ? "Expand all" : "Collapse all"}
                 </Button>
                 <CopyButton value={input} toolSlug={tool.slug} toolName={tool.name} />
               </>

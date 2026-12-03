@@ -9,13 +9,14 @@ import { cn } from "@/lib/utils";
 import type { Tool } from "@/types";
 
 function ColorField({ label, value, onChange }: { label: string; value: string; onChange: (value: string) => void }) {
+  const pickerValue = /^#[0-9a-fA-F]{6}$/.test(value) ? value : "#000000";
   return (
     <div className="space-y-2">
       <SectionLabel icon="lucide:paint-bucket" label={label} />
       <div className="flex items-center gap-2">
         <input
           type="color"
-          value={value}
+          value={pickerValue}
           onChange={(e) => onChange(e.target.value)}
           className="size-10 shrink-0 cursor-pointer rounded-lg border border-input bg-transparent p-1"
           aria-label={label}
@@ -36,7 +37,6 @@ export default function ColorContrastTool({ tool }: { tool: Tool }) {
     { label: "AA large text", pass: ratio >= 3 },
     { label: "AAA large text", pass: ratio >= 4.5 },
   ];
-  const preview = ratio >= 4.5 ? foreground : background;
 
   return (
     <Shell tool={tool}>
@@ -66,7 +66,7 @@ export default function ColorContrastTool({ tool }: { tool: Tool }) {
           ))}
         </div>
         <div className="rounded-xl border border-border p-4" style={{ background: background }}>
-          <p className="text-lg font-semibold" style={{ color: preview }}>
+          <p className="text-lg font-semibold" style={{ color: foreground }}>
             The quick brown fox jumps over the lazy dog.
           </p>
           <p className="text-sm" style={{ color: foreground }}>

@@ -30,12 +30,22 @@ export default function WebSocketTester({ tool }: { tool: Tool }) {
   const uptimeTimer = useRef<ReturnType<typeof setInterval> | null>(null);
   const pingSent = useRef(0);
 
+  const cleanupSocket = useCallback((ws: WebSocket | null) => {
+    if (!ws) return;
+    ws.onopen = null;
+    ws.onmessage = null;
+    ws.onerror = null;
+    ws.onclose = null;
+    ws.close();
+  }, []);
+
   useEffect(() => {
     return () => {
-      wsRef.current?.close();
+      cleanupSocket(wsRef.current);
+      wsRef.current = null;
       if (uptimeTimer.current) clearInterval(uptimeTimer.current);
     };
-  }, []);
+  }, [cleanupSocket]);
 
   useEffect(() => {
     const el = logRef.current;
@@ -64,7 +74,13 @@ export default function WebSocketTester({ tool }: { tool: Tool }) {
   }, []);
 
   const connect = useCallback(() => {
-    if (wsRef.current) wsRef.current.close();
+    if (typeof WebSocket === "undefined") {
+      setState("error");
+      addMessage("system", "WebSocket is not supported in this environment");
+      return;
+    }
+    cleanupSocket(wsRef.current);
+    wsRef.current = null;
     setState("connecting");
     setMessages([]);
     setStats({ sent: 0, received: 0, latency: 0 });
@@ -104,7 +120,7 @@ export default function WebSocketTester({ tool }: { tool: Tool }) {
       setState("error");
       addMessage("system", "Failed to create WebSocket connection");
     }
-  }, [url, addMessage]);
+  }, [url, addMessage, cleanupSocket]);
 
   const disconnect = useCallback(() => {
     wsRef.current?.close();

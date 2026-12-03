@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Icon } from "@iconify/react";
 import { PDFDocument } from "pdf-lib";
 import JSZip from "jszip";
@@ -12,20 +12,30 @@ import { prettyBytes } from "@/features/tools/tool-helpers";
 import type { Tool } from "@/types";
 
 export default function PdfSplitTool({ tool }: { tool: Tool }) {
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const [file, setFile] = useState<File | null>(null);
   const [pageCount, setPageCount] = useState<number>(0);
   const [pdfBytes, setPdfBytes] = useState<ArrayBuffer | null>(null);
   const [splitMode, setSplitMode] = useState<"range" | "all">("range");
   const [rangeInput, setRangeInput] = useState<string>("1");
   const [processing, setProcessing] = useState(false);
+  const [dragActive, setDragActive] = useState(false);
   const [error, setError] = useState("");
   const [downloadUrl, setDownloadUrl] = useState<string | null>(null);
   const [downloadFilename, setDownloadFilename] = useState<string>("");
   const [resultStats, setResultStats] = useState<{ pages: number; size: number } | null>(null);
 
-  const onFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const f = e.target.files?.[0];
-    if (!f) return;
+  useEffect(() => {
+    return () => {
+      if (downloadUrl) URL.revokeObjectURL(downloadUrl);
+    };
+  }, [downloadUrl]);
+
+  const loadPdfFile = async (f: File) => {
+    if (!f.name.toLowerCase().endsWith(".pdf") && f.type !== "application/pdf") {
+      setError("Please select a valid .pdf file.");
+      return;
+    }
     setError("");
     setDownloadUrl(null);
     setResultStats(null);
@@ -34,14 +44,33 @@ export default function PdfSplitTool({ tool }: { tool: Tool }) {
       const buffer = await f.arrayBuffer();
       const doc = await PDFDocument.load(buffer, { ignoreEncryption: true });
       const pages = doc.getPageCount();
+      if (pages === 0) {
+        setError("This PDF document has 0 pages.");
+        return;
+      }
       setFile(f);
       setPdfBytes(buffer);
       setPageCount(pages);
       setRangeInput(pages > 1 ? `1-${Math.min(pages, 3)}` : "1");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to parse PDF document.");
-    } finally {
-      e.target.value = "";
+    }
+  };
+
+  const onFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const f = e.target.files?.[0];
+    if (f) {
+      await loadPdfFile(f);
+    }
+    e.target.value = "";
+  };
+
+  const onDrop = async (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setDragActive(false);
+    const f = e.dataTransfer.files?.[0];
+    if (f) {
+      await loadPdfFile(f);
     }
   };
 
@@ -51,10 +80,11 @@ export default function PdfSplitTool({ tool }: { tool: Tool }) {
 
     for (const part of parts) {
       if (part.includes("-")) {
-        const [startStr, endStr] = part.split("-").map((s) => s.trim());
-        const start = parseInt(startStr, 10);
-        const end = parseInt(endStr, 10);
-        if (Number.isNaN(start) || Number.isNaN(end)) continue;
+        const rangeParts = part.split("-").map((s) => s.trim());
+        if (rangeParts.length !== 2) continue;
+        const start = parseInt(rangeParts[0], 10);
+        const end = parseInt(rangeParts[1], 10);
+        if (Number.isNaN(start) || Number.isNaN(end) || start > end) continue;
         for (let i = Math.max(1, start); i <= Math.min(maxPages, end); i++) {
           pages.add(i - 1); // 0-indexed
         }
@@ -129,26 +159,43 @@ export default function PdfSplitTool({ tool }: { tool: Tool }) {
       <Panel title="Split & Extract PDF" description="Extract specific pages or split every page into separate PDF files.">
         <div className="space-y-6">
           {!file ? (
-            <div className="flex flex-col items-center justify-center rounded-xl border-2 border-dashed border-border bg-muted/20 p-8 text-center transition hover:border-primary/50">
+            <div
+              onDragOver={(e) => {
+                e.preventDefault();
+                setDragActive(true);
+              }}
+              onDragLeave={() => setDragActive(false)}
+              onDrop={onDrop}
+              className={`flex flex-col items-center justify-center rounded-xl border-2 border-dashed p-8 text-center transition ${
+                dragActive
+                  ? "border-primary bg-primary/5"
+                  : "border-border bg-muted/20 hover:border-primary/50"
+              }`}
+            >
               <div className="flex size-12 items-center justify-center rounded-full bg-primary/10 text-primary mb-3">
                 <Icon icon="lucide:scissors" className="size-6" />
               </div>
-              <h3 className="text-sm font-semibold">Select a PDF file to split</h3>
+              <h3 className="text-sm font-semibold">Select or drop a PDF file to split</h3>
               <p className="mt-1 text-xs text-muted-foreground">
                 All page extractions happen locally in your browser.
               </p>
-              <label className="mt-4 cursor-pointer inline-flex">
-                <Button size="sm" type="button" className="pointer-events-none">
+              <div className="mt-4">
+                <Button
+                  size="sm"
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                >
                   <Icon icon="lucide:upload" className="mr-1.5 size-4" />
                   <span>Choose PDF File</span>
                 </Button>
                 <input
+                  ref={fileInputRef}
                   type="file"
                   accept=".pdf,application/pdf"
                   onChange={onFileSelected}
                   className="hidden"
                 />
-              </label>
+              </div>
             </div>
           ) : (
             <div className="space-y-5">
@@ -167,12 +214,15 @@ export default function PdfSplitTool({ tool }: { tool: Tool }) {
                 </div>
 
                 <Button
+                  type="button"
                   variant="outline"
                   size="sm"
                   onClick={() => {
                     setFile(null);
                     setPdfBytes(null);
                     setDownloadUrl(null);
+                    setResultStats(null);
+                    setError("");
                   }}
                   className="text-xs"
                 >
@@ -262,6 +312,7 @@ export default function PdfSplitTool({ tool }: { tool: Tool }) {
               {/* Action Buttons */}
               <div className="flex flex-wrap items-center justify-between gap-4 pt-2">
                 <Button
+                  type="button"
                   onClick={executeSplit}
                   disabled={processing}
                   className="gap-2"
@@ -288,7 +339,7 @@ export default function PdfSplitTool({ tool }: { tool: Tool }) {
                       download={downloadFilename}
                       className="inline-flex"
                     >
-                      <Button size="sm" variant="default" className="gap-1.5">
+                      <Button type="button" size="sm" variant="default" className="gap-1.5">
                         <Icon icon="lucide:download" className="size-4" />
                         <span>Download {splitMode === "all" ? "ZIP Archive" : "PDF"}</span>
                       </Button>

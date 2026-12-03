@@ -19,7 +19,10 @@ interface BgRemoverProgress {
 }
 
 export default function BgRemoverTool({ tool }: { tool: Tool }) {
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const runSeqRef = useRef(0);
   const [source, setSource] = useState<{ name: string; size: number; url: string } | null>(null);
+  const [dragActive, setDragActive] = useState(false);
 
   const [progress, setProgress] = useState<BgRemoverProgress | null>(null);
   const [result, setResult] = useState<{ url: string; blob: Blob; size: number } | null>(null);
@@ -27,13 +30,20 @@ export default function BgRemoverTool({ tool }: { tool: Tool }) {
   const objectUrlRef = useRef<string | null>(null);
 
   useEffect(() => {
+    const seqRef = runSeqRef;
     return () => {
+      seqRef.current++;
       if (objectUrlRef.current) URL.revokeObjectURL(objectUrlRef.current);
     };
   }, []);
 
   const onFile = async (file?: File) => {
     if (!file) return;
+    if (!file.type.startsWith("image/")) {
+      setError("Please select a valid image file.");
+      return;
+    }
+    const seq = ++runSeqRef.current;
     setError("");
     setResult(null);
     setProgress(null);
@@ -41,10 +51,16 @@ export default function BgRemoverTool({ tool }: { tool: Tool }) {
     const url = URL.createObjectURL(file);
     objectUrlRef.current = url;
     setSource({ name: file.name, size: file.size, url });
-    await runRemoval(url);
+    await runRemoval(url, seq);
   };
 
-  const runRemoval = async (url: string) => {
+  const onDrop = async (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setDragActive(false);
+    await onFile(e.dataTransfer.files?.[0]);
+  };
+
+  const runRemoval = async (url: string, seq: number) => {
     setProgress({ key: "loading", current: 0, total: 100 });
     try {
       const { cut } = await import("@crispcut/background-removal");
@@ -53,21 +69,28 @@ export default function BgRemoverTool({ tool }: { tool: Tool }) {
         gpu: true,
         format: "image/png",
         onProgress: (pct: number) => {
+          if (seq !== runSeqRef.current) return;
           setProgress({ key: "compute", current: Math.round(pct * 100), total: 100 });
         },
       });
+      if (seq !== runSeqRef.current) {
+        URL.revokeObjectURL(out.url);
+        return;
+      }
       const outUrl = out.url;
       if (objectUrlRef.current) URL.revokeObjectURL(objectUrlRef.current);
       objectUrlRef.current = outUrl;
       setResult({ url: outUrl, blob: out.blob, size: out.blob.size });
       setProgress(null);
     } catch (err) {
+      if (seq !== runSeqRef.current) return;
       setProgress(null);
       setError(err instanceof Error ? err.message : "Failed to remove background.");
     }
   };
 
   const reset = () => {
+    runSeqRef.current++;
     if (objectUrlRef.current) URL.revokeObjectURL(objectUrlRef.current);
     objectUrlRef.current = null;
     setSource(null);
@@ -91,11 +114,38 @@ export default function BgRemoverTool({ tool }: { tool: Tool }) {
     <Shell tool={tool}>
       <Panel title="Background remover" description="AI-powered removal that runs entirely in your browser. No upload to any server.">
         {!source && (
-          <label className="inline-flex w-fit cursor-pointer items-center gap-2 rounded-lg border border-dashed border-border px-3 py-2 text-sm text-muted-foreground transition-colors hover:border-ring/50 hover:text-foreground">
-            <Icon icon="lucide:wand-2" className="size-4" />
-            Upload image
-            <input type="file" accept="image/*" className="hidden" onChange={(e) => onFile(e.target.files?.[0])} />
-          </label>
+          <div
+            onDragOver={(e) => {
+              e.preventDefault();
+              setDragActive(true);
+            }}
+            onDragLeave={() => setDragActive(false)}
+            onDrop={onDrop}
+            className={`inline-flex w-fit items-center gap-2 rounded-lg border border-dashed p-1 transition-colors ${
+              dragActive ? "border-primary bg-primary/5" : "border-border hover:border-ring/50"
+            }`}
+          >
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => fileInputRef.current?.click()}
+              className="gap-2 text-muted-foreground hover:text-foreground"
+            >
+              <Icon icon="lucide:wand-2" className="size-4" />
+              <span>Upload or drop image</span>
+            </Button>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={(e) => {
+                onFile(e.target.files?.[0]);
+                e.target.value = "";
+              }}
+            />
+          </div>
         )}
         {error && <p className="text-sm text-red-500">{error}</p>}
         {source && !result && !error && (
@@ -134,10 +184,10 @@ export default function BgRemoverTool({ tool }: { tool: Tool }) {
               <Image src={result.url} alt="Background removed" width={0} height={0} unoptimized className="max-h-[320px] w-auto" />
             </div>
             <div className="flex flex-wrap gap-2">
-              <Button onClick={() => downloadImageBlob(result.blob, (source?.name ?? "image").replace(/\.[^.]+$/, "") + "-bg-removed.png")}>
+              <Button type="button" onClick={() => downloadImageBlob(result.blob, (source?.name ?? "image").replace(/\.[^.]+$/, "") + "-bg-removed.png")}>
                 Download PNG
               </Button>
-              <Button variant="outline" onClick={reset}>
+              <Button type="button" variant="outline" onClick={reset}>
                 Remove another image
               </Button>
             </div>

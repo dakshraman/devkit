@@ -53,8 +53,8 @@ export default function UnicodeTool({ tool }: { tool: Tool }) {
                 </tr>
               </thead>
               <tbody>
-                {rows.map((row) => (
-                  <tr key={`${row.decimal}-${row.hex}`} className="border-b border-border/60 last:border-0">
+                {rows.map((row, index) => (
+                  <tr key={`${index}-${row.decimal}`} className="border-b border-border/60 last:border-0">
                     <td className="px-3 py-1.5 font-mono text-base">{row.char === " " ? "␣" : row.char}</td>
                     <td className="px-3 py-1.5 font-mono text-xs">{row.hex}</td>
                     <td className="px-3 py-1.5 font-mono text-xs">{row.decimal}</td>

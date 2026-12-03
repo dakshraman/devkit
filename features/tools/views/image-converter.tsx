@@ -2,7 +2,7 @@
 
 import Image from "next/image";
 import { Icon } from "@iconify/react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -20,6 +20,8 @@ const IMAGE_FORMATS = [
 ];
 
 export default function ImageConvertTool({ tool }: { tool: Tool }) {
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const loadedUrlRef = useRef<string | null>(null);
   const [src, setSrc] = useState<HTMLImageElement | null>(null);
   const [meta, setMeta] = useState<{ name: string; size: number; width: number; height: number; preview: string } | null>(null);
   const [widthInput, setWidthInput] = useState("");
@@ -28,17 +30,35 @@ export default function ImageConvertTool({ tool }: { tool: Tool }) {
   const [format, setFormat] = useState("image/jpeg");
   const [quality, setQuality] = useState(85);
   const [bgColor, setBgColor] = useState("#ffffff");
+  const [dragActive, setDragActive] = useState(false);
   const [result, setResult] = useState<{ url: string; mime: string; size: number; width: number; height: number } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+
+  useEffect(() => {
+    return () => {
+      if (loadedUrlRef.current) URL.revokeObjectURL(loadedUrlRef.current);
+    };
+  }, []);
 
   const aspect = meta && meta.height > 0 ? meta.width / meta.height : 1;
 
   const onFile = async (file?: File) => {
     if (!file) return;
+    if (!file.type.startsWith("image/")) {
+      setError("Please select a valid image file.");
+      return;
+    }
     setError("");
     try {
       const loaded = await loadImageFromFile(file);
+      if (loaded.width <= 0 || loaded.height <= 0) {
+        URL.revokeObjectURL(loaded.dataUrl);
+        setError("Image has invalid dimensions.");
+        return;
+      }
+      if (loadedUrlRef.current) URL.revokeObjectURL(loadedUrlRef.current);
+      loadedUrlRef.current = loaded.dataUrl;
       setSrc(loaded.img);
       setMeta({ name: loaded.name, size: loaded.size, width: loaded.width, height: loaded.height, preview: loaded.dataUrl });
       setWidthInput(String(loaded.width));
@@ -47,6 +67,12 @@ export default function ImageConvertTool({ tool }: { tool: Tool }) {
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load image");
     }
+  };
+
+  const onDrop = async (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setDragActive(false);
+    await onFile(e.dataTransfer.files?.[0]);
   };
 
   const onWidthChange = (value: string) => {
@@ -91,11 +117,38 @@ export default function ImageConvertTool({ tool }: { tool: Tool }) {
   return (
     <Shell tool={tool}>
       <Panel title="Image converter" description="Change format, resize and tune quality — all in your browser.">
-        <label className="inline-flex w-fit cursor-pointer items-center gap-2 rounded-lg border border-dashed border-border px-3 py-2 text-sm text-muted-foreground">
-          <Icon icon="lucide:upload" className="size-4" />
-          {meta ? "Change image" : "Upload image"}
-          <input type="file" accept="image/*" className="hidden" onChange={(e) => onFile(e.target.files?.[0])} />
-        </label>
+        <div
+          onDragOver={(e) => {
+            e.preventDefault();
+            setDragActive(true);
+          }}
+          onDragLeave={() => setDragActive(false)}
+          onDrop={onDrop}
+          className={`inline-flex w-fit items-center gap-2 rounded-lg border border-dashed p-1 transition-colors ${
+            dragActive ? "border-primary bg-primary/5" : "border-border"
+          }`}
+        >
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={() => fileInputRef.current?.click()}
+            className="gap-2 text-muted-foreground"
+          >
+            <Icon icon="lucide:upload" className="size-4" />
+            <span>{meta ? "Change image" : "Upload or drop image"}</span>
+          </Button>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="image/*"
+            className="hidden"
+            onChange={(e) => {
+              onFile(e.target.files?.[0]);
+              e.target.value = "";
+            }}
+          />
+        </div>
         {error && <p className="text-sm text-red-500">{error}</p>}
         {meta && (
           <div className="grid gap-3 sm:grid-cols-3">
@@ -160,7 +213,7 @@ export default function ImageConvertTool({ tool }: { tool: Tool }) {
                 Lock
               </label>
             </div>
-            <Button onClick={convert} disabled={!src || busy}>{busy ? "Converting…" : "Convert"}</Button>
+            <Button type="button" onClick={convert} disabled={!src || busy}>{busy ? "Converting…" : "Convert"}</Button>
           </div>
         </div>
         {result && meta && (
@@ -180,7 +233,7 @@ export default function ImageConvertTool({ tool }: { tool: Tool }) {
               </div>
               <div className="flex flex-wrap gap-2">
                 <CopyButton value={result.url} toolSlug={tool.slug} toolName={tool.name} label="Copied data URI" />
-                <Button variant="outline" onClick={() => downloadDataUrl(result.url, downloadName)}>Download</Button>
+                <Button type="button" variant="outline" onClick={() => downloadDataUrl(result.url, downloadName)}>Download</Button>
               </div>
             </div>
           </div>

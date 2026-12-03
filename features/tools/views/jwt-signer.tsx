@@ -22,17 +22,26 @@ export default function JwtSignerTool({ tool }: { tool: Tool }) {
   const [error, setError] = useState("");
   const sign = async () => {
     setError("");
-    const parsed = JSON.parse(payload);
-    const now = nowSeconds();
-    const body = {
-      ...parsed,
-      iat: now,
-      exp: now + Number(expires),
-    };
-    const header = { alg: algorithm, typ: "JWT" };
-    const data = `${encodeBase64Url(JSON.stringify(header))}.${encodeBase64Url(JSON.stringify(body))}`;
-    const signature = await hmacSign(secret, data, algorithm);
-    setToken(`${data}.${signature}`);
+    try {
+      const parsed = JSON.parse(payload);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        setError("Payload must be a JSON object.");
+        return;
+      }
+      const now = nowSeconds();
+      const body = {
+        ...parsed,
+        iat: now,
+        exp: now + Number(expires),
+      };
+      const header = { alg: algorithm, typ: "JWT" };
+      const data = `${encodeBase64Url(JSON.stringify(header))}.${encodeBase64Url(JSON.stringify(body))}`;
+      const signature = await hmacSign(secret, data, algorithm);
+      setToken(`${data}.${signature}`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to sign JWT");
+      setToken("");
+    }
   };
   return (
     <Shell tool={tool}>

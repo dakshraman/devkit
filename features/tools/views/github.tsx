@@ -41,9 +41,10 @@ export default function GitHubTool({ tool }: { tool: Tool }) {
     setLoading(true);
     setError("");
     try {
+      const encoded = encodeURIComponent(username.trim());
       const [userRes, repoRes] = await Promise.all([
-        axios.get(`https://api.github.com/users/${username}`),
-        axios.get(`https://api.github.com/users/${username}/repos?per_page=100&sort=stars`),
+        axios.get(`https://api.github.com/users/${encoded}`),
+        axios.get(`https://api.github.com/users/${encoded}/repos?per_page=100&sort=stars`),
       ]);
       setProfile(userRes.data);
       setRepos(repoRes.data.slice(0, 8));

@@ -262,6 +262,10 @@ export default function WasmExplorer({ tool }: { tool: Tool }) {
         setError(err instanceof Error ? err.message : "Failed to parse WASM file");
       }
     };
+    reader.onerror = () => {
+      setResult(null);
+      setError("Failed to read WASM file");
+    };
     reader.readAsArrayBuffer(file);
   }, []);
 
@@ -271,7 +275,16 @@ export default function WasmExplorer({ tool }: { tool: Tool }) {
     <Shell tool={tool}>
       <Panel title="WASM Explorer" description="Inspect WebAssembly binary modules — view sections, imports, exports, and hex structure.">
         <div className="flex items-center gap-3">
-          <input ref={inputRef} type="file" accept=".wasm" className="hidden" onChange={(e) => onFile(e.target.files?.[0])} />
+          <input
+            ref={inputRef}
+            type="file"
+            accept=".wasm"
+            className="hidden"
+            onChange={(e) => {
+              onFile(e.target.files?.[0]);
+              e.target.value = "";
+            }}
+          />
           <Button variant="outline" onClick={() => inputRef.current?.click()}>
             Upload .wasm file
           </Button>

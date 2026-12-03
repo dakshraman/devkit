@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Icon } from "@iconify/react";
 import { PDFDocument, PDFName, PDFNumber, PDFRawStream } from "pdf-lib";
 import { Button } from "@/components/ui/button";
@@ -88,6 +88,12 @@ export default function PdfCompressTool({ tool }: { tool: Tool }) {
     streamsCompressed: number;
     imagesRecompressed: number;
   } | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (downloadUrl) URL.revokeObjectURL(downloadUrl);
+    };
+  }, [downloadUrl]);
 
   const loadPdfFile = async (f: File) => {
     setError("");
@@ -335,7 +341,7 @@ export default function PdfCompressTool({ tool }: { tool: Tool }) {
                     </p>
                   </div>
                 </div>
-                <Button variant="ghost" size="sm" onClick={reset} className="text-xs">
+                <Button type="button" variant="ghost" size="sm" onClick={reset} className="text-xs">
                   Change File
                 </Button>
               </div>

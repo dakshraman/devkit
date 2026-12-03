@@ -34,8 +34,14 @@ export default function SvgTool({ tool }: { tool: Tool }) {
           <div className="space-y-2">
             <div className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Preview</div>
             <div className="flex min-h-[200px] items-center justify-center rounded-2xl border border-border bg-background p-6">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={previewUrl} alt="SVG preview" className="max-h-[300px] w-auto" />
+              {output.trim() ? (
+                <>
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={previewUrl} alt="SVG preview" className="max-h-[300px] w-auto" />
+                </>
+              ) : (
+                <span className="text-xs text-muted-foreground">Enter SVG markup to preview</span>
+              )}
             </div>
           </div>
         </div>

@@ -75,6 +75,7 @@ export default function LoadTesterTool({ tool }: { tool: Tool }) {
   const [running, setRunning] = useState(false);
   const [progress, setProgress] = useState(0);
   const [results, setResults] = useState<RequestResult[] | null>(null);
+  const [totalTime, setTotalTime] = useState(0);
   const startRef = useRef(0);
 
   const runTest = useCallback(async () => {
@@ -87,11 +88,13 @@ export default function LoadTesterTool({ tool }: { tool: Tool }) {
     setRunning(true);
     setProgress(0);
     setResults(null);
+    setTotalTime(0);
     startRef.current = performance.now();
 
     const res = await runConcurrentRequests(url, totalRequests, concurrency, (done) => setProgress(done));
-    const totalTime = performance.now() - startRef.current;
+    const elapsed = performance.now() - startRef.current;
 
+    setTotalTime(elapsed);
     setResults(res);
     setProgress(totalRequests);
     setRunning(false);
@@ -103,7 +106,6 @@ export default function LoadTesterTool({ tool }: { tool: Tool }) {
     const total = results.length;
     const success = results.filter((r) => r.status !== null && r.status! < 400).length;
     const failed = total - success;
-    const totalTime = performance.now() - startRef.current;
     const avgLatency = total > 0 ? latencies.reduce((s, l) => s + l, 0) / total : 0;
     const rps = totalTime > 0 ? (total / (totalTime / 1000)) : 0;
 
