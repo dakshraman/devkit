@@ -37,6 +37,7 @@ const PdfMergeTool = dynamic(() => import("@/features/tools/views/pdf-merge"), {
 const PdfSplitTool = dynamic(() => import("@/features/tools/views/pdf-split"), { loading });
 const ImageToPdfTool = dynamic(() => import("@/features/tools/views/image-to-pdf"), { loading });
 const PdfOrganizeTool = dynamic(() => import("@/features/tools/views/pdf-organize"), { loading });
+const PdfCompressTool = dynamic(() => import("@/features/tools/views/pdf-compress"), { loading });
 const ImageResizerTool = dynamic(() => import("@/features/tools/views/image-resizer"), { loading });
 const ImageWatermarkTool = dynamic(() => import("@/features/tools/views/image-watermark"), { loading });
 
@@ -69,6 +70,7 @@ const VIEW_MAP: Record<string, React.ComponentType<{ tool: Tool }>> = {
   "pdf-split": PdfSplitTool,
   "image-to-pdf": ImageToPdfTool,
   "pdf-organize": PdfOrganizeTool,
+  "pdf-compress": PdfCompressTool,
   "image-resizer": ImageResizerTool,
   "image-watermark": ImageWatermarkTool,
 };
