@@ -22,6 +22,7 @@ const ApiTesterTool = dynamic(() => import("@/features/tools/views/api-tester"),
 const SnippetsTool = dynamic(() => import("@/features/tools/views/snippets"), { loading });
 const UrlTool = dynamic(() => import("@/features/tools/views/url"), { loading });
 const QrTool = dynamic(() => import("@/features/tools/views/qr"), { loading });
+const BarcodeGeneratorTool = dynamic(() => import("@/features/tools/views/barcode-generator"), { loading });
 const PasswordTool = dynamic(() => import("@/features/tools/views/password"), { loading });
 const LoremTool = dynamic(() => import("@/features/tools/views/lorem"), { loading });
 const CaseTool = dynamic(() => import("@/features/tools/views/case-converter"), { loading });
@@ -55,6 +56,7 @@ const VIEW_MAP: Record<string, React.ComponentType<{ tool: Tool }>> = {
   "snippets": SnippetsTool,
   "url-encoder": UrlTool,
   "qr-generator": QrTool,
+  "barcode-generator": BarcodeGeneratorTool,
   "password-generator": PasswordTool,
   "lorem-ipsum": LoremTool,
   "case-converter": CaseTool,

@@ -193,6 +193,16 @@ export const TOOLS: Tool[] = [
     accent: "#0d9488",
   },
   {
+    slug: "barcode-generator",
+    name: "Barcode Generator",
+    description: "Generate Code 128, EAN-13, UPC-A, Code 39, and ITF barcodes as SVG or PNG.",
+    category: "web",
+    icon: "lucide:barcode",
+    keywords: ["barcode", "code128", "ean13", "upca", "code39", "itf", "svg", "png", "label"],
+    isNew: true,
+    accent: "#0f766e",
+  },
+  {
     slug: "password-generator",
     name: "Password Generator",
     description: "Generate strong, cryptographically secure passwords.",
